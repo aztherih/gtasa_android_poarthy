@@ -18,7 +18,7 @@ new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 355.0};
 
 new const gCarModel[TEST_CAR_COUNT] = {
     411, // Infernus
-    412  // Elegy
+    562  // Elegy
 };
 
 new const Float:gCarPos[TEST_CAR_COUNT][4] = {

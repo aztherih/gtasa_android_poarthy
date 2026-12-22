@@ -497,11 +497,14 @@ static void SampTickRemoteVehicles(void)
     }
 }
 
-static float SampSnapGroundZ(float x, float y, float z)
+// A ped's matrix origin is about 1 m above the ground (Population.cpp uses
+// the same offset when it places peds). The server may send a waypoint Z that
+// is lower than the local ground, so always place peds on the local ground.
+static float SampPedGroundZ(float x, float y, float z)
 {
     bool found = false;
     float groundZ = CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found, NULL);
-    return found ? groundZ : z;
+    return found ? groundZ + 1.0f : z;
 }
 
 static void SampTickRemotePeds(bool actors, unsigned long long now)
@@ -512,6 +515,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
     {
         CPed *&slot = actors ? sampActors[i] : sampPlayers[i];
         float pos[3];
+        float vel[3] = {0.0f, 0.0f, 0.0f};
         float angle = 0.0f;
         int skin = 0;
         bool active;
@@ -531,7 +535,10 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             if (active && p.skin <= 0)
                 active = false;  // skin not received yet
             for (int k = 0; k < 3; ++k)
+            {
                 pos[k] = p.pos[k];
+                vel[k] = p.vel[k];
+            }
             angle = p.angle;
             skin = p.skin;
         }
@@ -553,7 +560,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         {
             if (!SampLoadPedModel(skin))
                 continue;
-            float groundZ = SampSnapGroundZ(pos[0], pos[1], pos[2]) + 0.05f;
+            float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2]);
             CCivilianPed *ped = new CCivilianPed(PEDTYPE_CIVMALE, (UInt32)skin);
             ped->SetPosition(CVector(pos[0], pos[1], groundZ));
             ped->SetHeading(headingRad);
@@ -569,11 +576,13 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             {
                 for (int k = 0; k < 3; ++k)
                     sampPlayerTarget[i][k] = pos[k];
+                sampPlayerTarget[i][2] = groundZ;
                 sampPlayerLastChangeMs[i] = now;
                 sampPlayerMoveState[i] = PEDMOVE_STILL;
             }
             char line[128];
-            snprintf(line, sizeof(line), "created remote %s id=%d skin=%d", actors ? "actor" : "player", i, skin);
+            snprintf(line, sizeof(line), "created remote %s id=%d skin=%d z=%.2f", actors ? "actor" : "player", i,
+                     skin, groundZ);
             SampLog(line);
             continue;
         }
@@ -589,7 +598,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 moved = true;
             if (moved)
             {
-                float groundZ = SampSnapGroundZ(pos[0], pos[1], pos[2]) + 0.05f;
+                float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2]);
                 slot->SetPosition(CVector(pos[0], pos[1], groundZ));
                 slot->SetHeading(headingRad);
                 for (int k = 0; k < 3; ++k)
@@ -607,23 +616,56 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float dist2d = sqrtf(dx * dx + dy * dy);
         bool newTarget = false;
         float speed = 0.0f;
-        if (dist2d > 0.02f)
+        float vx = 0.0f, vy = 0.0f;
+
+        // open.mp NPC sync sends velocity in m/ms (walk 1.55, jog 5.64,
+        // sprint 9.27 m/s after scaling). Our own local sync sends GTA's
+        // per-step speed. Detect the scale from the raw magnitude.
+        float rawSpeed = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+        if (rawSpeed > 0.00005f)
+        {
+            float scale = rawSpeed < 0.012f ? 1000.0f : 50.0f;
+            vx = vel[0] * scale;
+            vy = vel[1] * scale;
+            speed = sqrtf(vx * vx + vy * vy);
+        }
+        bool hasServerVel = speed > 0.05f;
+        if (!hasServerVel && dist2d > 0.02f)
         {
             unsigned long long elapsed = now - sampPlayerLastChangeMs[i];
             if (elapsed < 1)
                 elapsed = 1;
             speed = dist2d * 1000.0f / (float)elapsed;
-            if (speed < 0.15f)
-                moveState = PEDMOVE_STILL;
-            else if (speed >= 3.2f)
-                moveState = PEDMOVE_SPRINT;
-            else if (speed >= 1.7f)
-                moveState = PEDMOVE_RUN;
+            vx = dx * 1000.0f / (float)elapsed;
+            vy = dy * 1000.0f / (float)elapsed;
+        }
+
+        if (speed < 0.2f)
+            moveState = PEDMOVE_STILL;
+        else if (speed < 3.0f)
+            moveState = PEDMOVE_WALK;
+        else if (speed < 7.5f)
+            moveState = PEDMOVE_RUN;
+        else
+            moveState = PEDMOVE_SPRINT;
+
+        if (hasServerVel || dist2d > 0.02f)
+        {
+            float tx = pos[0];
+            float ty = pos[1];
+            if (hasServerVel)
+            {
+                tx += vx * 0.20f;
+                ty += vy * 0.20f;
+            }
             else
-                moveState = PEDMOVE_WALK;
-            sampPlayerTarget[i][0] = pos[0] + dx * 0.5f;
-            sampPlayerTarget[i][1] = pos[1] + dy * 0.5f;
-            sampPlayerTarget[i][2] = pos[2];
+            {
+                tx += dx * 0.5f;
+                ty += dy * 0.5f;
+            }
+            sampPlayerTarget[i][0] = tx;
+            sampPlayerTarget[i][1] = ty;
+            sampPlayerTarget[i][2] = SampPedGroundZ(tx, ty, pos[2]);
             sampPlayerLastChangeMs[i] = now;
             for (int k = 0; k < 3; ++k)
                 lastPos[k] = pos[k];
@@ -657,31 +699,46 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         else
         {
             CVector target(sampPlayerTarget[i][0], sampPlayerTarget[i][1], sampPlayerTarget[i][2]);
-            if (task != NULL && task->GetTaskType() == CTaskTypes::TASK_COMPLEX_GO_TO_POINT_AND_STAND_STILL)
+            // Use the simple go-to task directly: the complex version picks
+            // WALK/RUN/SPRINT from the distance to the target and would undo
+            // the server move type.
+            if (task != NULL && task->GetTaskType() == CTaskTypes::TASK_SIMPLE_GO_TO_POINT)
             {
-                CTaskComplexGoToPointAndStandStill *goTo = (CTaskComplexGoToPointAndStandStill *)task;
+                CTaskSimpleGoToPoint *goTo = (CTaskSimpleGoToPoint *)task;
                 goTo->SetMoveState(moveState);
                 if (newTarget)
-                    goTo->SetTarget(target, 0.4f, 1.0f, true);
+                    goTo->SetTarget(target, 0.4f, false);
             }
             else
             {
                 slot->GetPedIntelligence()->AddTaskDefault(
-                    new CTaskComplexGoToPointAndStandStill(moveState, target, 0.4f, 1.0f, false, false), true);
+                    new CTaskSimpleGoToPoint(moveState, target, 0.4f, false, false), true);
             }
         }
 
-        // Keep the ped close to the server position. Small differences are the
-        // normal task movement; a large jump means it fell behind or hit a wall.
+        // Keep the ped close to the server position and on the ground. Small
+        // differences are the normal task movement; a large jump means it fell
+        // behind, hit a wall, or the ground height changed.
         const CVector &pedPos = slot->GetPosition();
         float ex = pedPos.x - pos[0];
         float ey = pedPos.y - pos[1];
-        float snapDist = moveState == PEDMOVE_STILL ? 0.5f : 2.5f;
-        if (ex * ex + ey * ey > snapDist * snapDist)
+        float snapDist = moveState == PEDMOVE_STILL ? 0.5f : 1.5f;
+        float groundZ = SampPedGroundZ(pedPos.x, pedPos.y, pedPos.z);
+        bool fixZ = fabsf(pedPos.z - groundZ) > 0.4f;
+        bool fixXY = ex * ex + ey * ey > snapDist * snapDist;
+        if (fixZ || fixXY)
         {
-            float groundZ = SampSnapGroundZ(pos[0], pos[1], pos[2]) + 0.05f;
-            slot->SetPosition(CVector(pos[0], pos[1], groundZ));
-            slot->SetHeading(headingRad);
+            CVector corrected = pedPos;
+            if (fixXY)
+            {
+                corrected.x = pos[0];
+                corrected.y = pos[1];
+            }
+            if (fixZ || fixXY)
+                corrected.z = SampPedGroundZ(corrected.x, corrected.y, pos[2]);
+            slot->SetPosition(corrected);
+            if (fixXY)
+                slot->SetHeading(headingRad);
         }
     }
 }

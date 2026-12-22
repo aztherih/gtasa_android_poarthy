@@ -72,6 +72,7 @@ typedef struct SampRemotePlayerInfo
     int id;
     int skin;
     float pos[3];
+    float vel[3];
     float angle;
     unsigned int colour;
 } SampRemotePlayerInfo;

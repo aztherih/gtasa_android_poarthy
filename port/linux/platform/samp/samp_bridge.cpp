@@ -412,6 +412,9 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     out->pos[0] = p.pos[0];
     out->pos[1] = p.pos[1];
     out->pos[2] = p.pos[2];
+    out->vel[0] = p.vel[0];
+    out->vel[1] = p.vel[1];
+    out->vel[2] = p.vel[2];
     out->angle = p.angle;
     out->colour = p.colour;
     int active = out->active;

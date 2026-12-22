@@ -1193,6 +1193,9 @@ void SampClient::HandlePlayerStreamIn(RPCParameters* params)
     p.pos[0] = pos[0];
     p.pos[1] = pos[1];
     p.pos[2] = pos[2];
+    p.vel[0] = vel[0];
+    p.vel[1] = vel[1];
+    p.vel[2] = vel[2];
     p.angle = angle;
     p.colour = colour;
     remotePlayerEpoch_++;
@@ -1363,13 +1366,17 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     uint8_t health = 0, armour = 0, weapon = 0, special = 0;
     if (!bs.Read(health) || !bs.Read(armour) || !bs.Read(weapon) || !bs.Read(special))
         return;
+    float vel[3] = {0.0f, 0.0f, 0.0f};
     float magnitude = 0.0f;
     if (bs.Read(magnitude) && magnitude > 0.00001f)
     {
         float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-        bs.ReadCompressed(cx);
-        bs.ReadCompressed(cy);
-        bs.ReadCompressed(cz);
+        if (bs.ReadCompressed(cx) && bs.ReadCompressed(cy) && bs.ReadCompressed(cz))
+        {
+            vel[0] = cx * magnitude;
+            vel[1] = cy * magnitude;
+            vel[2] = cz * magnitude;
+        }
     }
     bool sendSurfing = false;
     if (bs.Read(sendSurfing) && sendSurfing)
