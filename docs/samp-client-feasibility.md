@@ -250,3 +250,24 @@ Verified on GitHub Actions (run 50936328951 and run 50936784505):
 The SAMP module is not linked into `libmain.so` yet. Phase 1 next: show connect/chat UI
 from the game, link `samp_client.cpp` and `libraknet.a` into the Android build, and drive
 local player sync from the port.
+
+## 9. Phase 1a result: Android connect/chat panel (2026-12-22)
+
+- `port/linux/platform/samp/samp_bridge.{h,cpp}`: C bridge around `SampClient` with one
+  mutex (UI thread and frame loop share the client), a pending chat queue (128 lines),
+  `PortSampConnect/Disconnect/SendChat/Process/GetStatus/PopChat`.
+- `port/android/app/src/main/cpp/main.c`: JNI `nativeSamp*` methods on `GameActivity`.
+- `port/linux/platform/osw_linux.cpp`: `MessageLoop` pumps `PortSampProcess()` when
+  `GTASA_PORT_SAMP` is defined (Android build only).
+- `port/android/app/src/main/cpp/CMakeLists.txt`: builds openmultiplayer RakNet from
+  `deps/raknet` (`OPENMP_CLIENT_BUILD=ON`) and a `gtasa_samp` static library, linked into
+  `libmain.so`. `.github/workflows/android.yml` caches and fetches `deps/raknet`.
+- `GameActivity.java`: a small `SA-MP` button at top centre opens a dialog with server IP,
+  port, nickname, Connect/Disconnect, a status line, chat history and a message field
+  with Send. Settings are saved in the launcher preferences.
+
+Verified on GitHub Actions (run 50938865939): APK build succeeded, and `libmain.so` from
+`gtasa-android-unstripped` exports `Java_mu_alma_gtasa_port_GameActivity_nativeSamp*`,
+`PortSampConnect/Disconnect/SendChat/Process/GetStatus/PopChat`. Not yet checked on a
+phone: the panel itself, a real device connecting to the Tailscale test server, and
+anything after chat (class selection, spawn, player sync).
