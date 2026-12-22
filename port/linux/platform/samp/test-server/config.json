@@ -32,13 +32,13 @@
         "log_chat": true,
         "log_connection_messages": true,
         "log_cookies": false,
-        "log_deaths": false,
-        "log_queries": false,
+        "log_deaths": true,
+        "log_queries": true,
         "log_sqlite": false,
         "use_prefix": true,
         "use_timestamp": true
     },
-    "max_bots": 0,
+    "max_bots": 8,
     "max_players": 32,
     "name": "GTASA port SA-MP test server",
     "network": {
@@ -70,7 +70,7 @@
     "pawn": {
         "legacy_plugins": [],
         "main_scripts": [
-            "gungame 1"
+            "samp_test 1"
         ],
         "side_scripts": []
     },

@@ -61,11 +61,13 @@ extern void PortMissionSkip(void);
 extern void PortMissionDismissPrompt(void);
 
 /* SA-MP client bridge (port/linux/platform/samp/samp_bridge.cpp). */
+extern void PortSampInit(const char *userDir);
 extern void PortSampConnect(const char *host, int port, const char *nickname);
 extern void PortSampDisconnect(void);
 extern int PortSampSendChat(const char *message);
 extern void PortSampGetStatus(char *out, int outSize);
 extern int PortSampPopChat(char *out, int outSize);
+extern int PortSampPopLog(char *out, int outSize);
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIEnv *env, jclass clazz, jboolean paused)
 {
@@ -149,6 +151,15 @@ JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampPopChat
     (void)clazz;
     char buffer[600];
     if (!PortSampPopChat(buffer, (int)sizeof(buffer)))
+        return NULL;
+    return (*env)->NewStringUTF(env, buffer);
+}
+
+JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampPopLog(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    char buffer[600];
+    if (!PortSampPopLog(buffer, (int)sizeof(buffer)))
         return NULL;
     return (*env)->NewStringUTF(env, buffer);
 }
@@ -464,6 +475,8 @@ int main(int argc, char **argv)
     choose_user_folder(dir, internal, user, sizeof(user));
     mkdir(user, 0770);
     setenv("GTASA_USER_DIR", user, 1);
+    /* SA-MP client: log to <user>/samp.log and queue debug lines for the game UI */
+    PortSampInit(user);
 
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "game data %s", dir);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "user files %s", user);

@@ -62,6 +62,28 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private EditText sampNickView;
     private EditText sampMessageView;
     private boolean sampPolling;
+    private AlertDialog sampLogDialog;
+    private TextView sampLogView;
+    private boolean sampLogPolling;
+    private final StringBuilder sampLogHistory = new StringBuilder();
+    private final Runnable sampLogPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!sampLogPolling)
+                return;
+            String line;
+            boolean added = false;
+            while ((line = nativeSampPopLog()) != null) {
+                if (sampLogHistory.length() > 8000)
+                    sampLogHistory.delete(0, sampLogHistory.length() - 6000);
+                sampLogHistory.append(line).append('\n');
+                added = true;
+            }
+            if (added && sampLogView != null)
+                sampLogView.setText(sampLogHistory);
+            sampHandler.postDelayed(this, 250);
+        }
+    };
     private final StringBuilder sampHistory = new StringBuilder();
     private final Handler sampHandler = new Handler(Looper.getMainLooper());
     private final Runnable sampPoll = new Runnable() {
@@ -269,6 +291,12 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         connectRow.addView(disconnectButton, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button logButton = new Button(this);
+        logButton.setText("Log");
+        logButton.setAllCaps(false);
+        logButton.setOnClickListener(v -> showSampLogDialog());
+        connectRow.addView(logButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(connectRow);
 
         sampChatView = new TextView(this);
@@ -327,6 +355,44 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private void stopSampPolling() {
         sampPolling = false;
         sampHandler.removeCallbacks(sampPoll);
+    }
+
+    private void showSampLogDialog() {
+        if (sampLogDialog != null && sampLogDialog.isShowing())
+            return;
+        float density = getResources().getDisplayMetrics().density;
+        sampLogView = new TextView(this);
+        sampLogView.setTextSize(10);
+        sampLogView.setTypeface(Typeface.MONOSPACE);
+        sampLogView.setTextColor(Color.WHITE);
+        sampLogView.setText(sampLogHistory);
+        sampLogView.setPadding((int) (8 * density), (int) (6 * density),
+                (int) (8 * density), (int) (6 * density));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(sampLogView);
+        sampLogDialog = new AlertDialog.Builder(this)
+                .setTitle("SA-MP log (also in samp.log and port.log)")
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .create();
+        sampLogDialog.setOnDismissListener(dialog -> {
+            stopSampLogPolling();
+            sampLogDialog = null;
+        });
+        sampLogDialog.show();
+        startSampLogPolling();
+    }
+
+    private void startSampLogPolling() {
+        if (sampLogPolling)
+            return;
+        sampLogPolling = true;
+        sampHandler.post(sampLogPoll);
+    }
+
+    private void stopSampLogPolling() {
+        sampLogPolling = false;
+        sampHandler.removeCallbacks(sampLogPoll);
     }
 
     private static int clampSensitivity(int value) {
@@ -462,6 +528,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     protected void onPause() {
         resumed = false;
         stopSampPolling();
+        stopSampLogPolling();
         if (controls != null)
             controls.releaseAll();
         stopGyro();
@@ -480,6 +547,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         nativeSetPaused(false);
         if (sampDialog != null && sampDialog.isShowing())
             startSampPolling();
+        if (sampLogDialog != null && sampLogDialog.isShowing())
+            startSampLogPolling();
         if (aiming)
             startGyro();
         if (fpsView != null) {
@@ -587,6 +656,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static native String nativeSampGetStatus();
 
     private static native String nativeSampPopChat();
+
+    private static native String nativeSampPopLog();
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {

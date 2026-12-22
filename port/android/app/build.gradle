@@ -4,6 +4,10 @@ plugins {
 
 def releaseStore = System.getenv('SIGNING_STORE_FILE')
 def hasReleaseSigning = releaseStore != null && !releaseStore.isEmpty()
+// Every CI build gets a higher versionCode (base + run number) so Android accepts it
+// as an update of an already installed build.
+def buildNumberEnv = System.getenv('BUILD_NUMBER')
+def buildNumber = (buildNumberEnv != null && buildNumberEnv ==~ /\d+/) ? buildNumberEnv.toInteger() : 0
 def cmakeArguments = ['-DANDROID_STL=c++_static']
 if (System.getenv('USE_CCACHE') == '1') {
     cmakeArguments << '-DCMAKE_C_COMPILER_LAUNCHER=ccache'
@@ -19,7 +23,7 @@ android {
         applicationId 'mu.alma.gtasa.port'
         minSdk 24
         targetSdk 34
-        versionCode 26010505
+        versionCode 26010505 + buildNumber
         versionName '26.1.6'
 
         ndk {

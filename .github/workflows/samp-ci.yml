@@ -38,6 +38,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libc6:i386 libstdc++6:i386 libatomic1:i386 zlib1g:i386
 
+      - name: Compile the test gamemode
+        run: sh port/linux/platform/samp/test-server/build-gamemode.sh deps/omp/Server
+
       - name: Fetch open.mp RakNet (client build)
         run: sh port/linux/platform/samp/fetch-raknet.sh deps/raknet
 

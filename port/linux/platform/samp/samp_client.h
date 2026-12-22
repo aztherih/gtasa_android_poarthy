@@ -28,6 +28,7 @@ struct SampChatLine
 };
 
 typedef void (*SampChatCallback)(void* user, const SampChatLine* line);
+typedef void (*SampLogCallback)(void* user, const char* message);
 
 class SampClient
 {
@@ -57,6 +58,12 @@ public:
         chatCallback_ = callback;
         chatUser_ = user;
     }
+    void SetLogCallback(SampLogCallback callback, void* user)
+    {
+        logCallback_ = callback;
+        logUser_ = user;
+    }
+    void Log(const char* format, ...);
 
 private:
     static void OnRpcPlayerJoin(RakNet::RPCParameters* params, void* extra);
@@ -91,6 +98,11 @@ private:
     unsigned int connectTick_;
     SampChatCallback chatCallback_;
     void* chatUser_;
+    SampLogCallback logCallback_;
+    void* logUser_;
+    unsigned int packetCounts_[256];
+    unsigned int lastStatsTick_;
+    SampState lastLoggedState_;
 };
 
 #endif

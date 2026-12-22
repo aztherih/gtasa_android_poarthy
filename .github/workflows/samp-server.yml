@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       duration_minutes:
-        description: 'Minutes to keep the server running (1-120)'
+        description: 'Minutes to keep the server running (1-360)'
         required: false
-        default: '30'
+        default: '60'
 
 permissions:
   contents: read
+  issues: write
 
 env:
   OMP_VERSION: v1.6.7.3218
@@ -19,7 +20,7 @@ jobs:
   test-server:
     name: open.mp server on the tailnet
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 420
 
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +38,9 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update -qq
           sudo apt-get install -y -qq libc6:i386 libstdc++6:i386 libatomic1:i386 zlib1g:i386
+
+      - name: Compile the test gamemode
+        run: sh port/linux/platform/samp/test-server/build-gamemode.sh deps/omp/Server
 
       - name: Fetch open.mp RakNet (client build)
         run: sh port/linux/platform/samp/fetch-raknet.sh deps/raknet
@@ -67,29 +71,36 @@ jobs:
           done
           cat "$GITHUB_WORKSPACE/server.out"
           grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"
+          grep -q "\[SAMPTEST\] OnGameModeInit: done" "$GITHUB_WORKSPACE/server.out"
 
       - name: Probe the server over the tailnet interface
         run: ./build/samp/samp_test_client "$TS_IP" 7777 TailscaleProbe
 
       - name: Publish connection details
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          {
-            echo "## SA-MP test server is up"
-            echo ""
-            echo "- Address: \`${TS_IP}:7777\`"
-            echo "- Server name: GTASA port SA-MP test server"
-            echo "- Password: none"
-            echo "- Runtime: ${{ inputs.duration_minutes }} minutes (job ends after that)"
-            echo ""
-            echo "Join the same tailnet, then connect to the address above."
-          } >> "$GITHUB_STEP_SUMMARY"
+          BODY=$(printf '%s\n' \
+            "## SA-MP test server is up" "" \
+            "- Address: \`${TS_IP}:7777\`" \
+            "- Server name: GTASA port SA-MP test server" \
+            "- Password: none" \
+            "- Gamemode: samp_test (0 Vehicle Playground, 1 NPC Showcase, 2 Deathmatch, 3 Free Roam)" \
+            "- Runtime: ${{ inputs.duration_minutes }} minutes (job ends after that)" \
+            "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "" \
+            "Join the same tailnet, then connect to the address above.")
+          echo "$BODY" >> "$GITHUB_STEP_SUMMARY"
+          ISSUE_URL=$(gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "SA-MP test server is up (run ${GITHUB_RUN_NUMBER})" --body "$BODY")
+          echo "ISSUE_NUM=${ISSUE_URL##*/}" >> "$GITHUB_ENV"
+          echo "Server address: ${TS_IP}:7777 (issue #${ISSUE_URL##*/})"
 
       - name: Keep server alive
         run: |
           MINUTES="${{ inputs.duration_minutes }}"
           case "$MINUTES" in (*[!0-9]*|'') echo "duration_minutes must be a number"; exit 1;; esac
-          if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 120 ]; then
-            echo "duration_minutes must be between 1 and 120"
+          if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 360 ]; then
+            echo "duration_minutes must be between 1 and 360"
             exit 1
           fi
           sleep $((MINUTES * 60))
@@ -105,6 +116,16 @@ jobs:
       - name: Stop server
         if: always()
         run: kill "$(cat server.pid)" 2>/dev/null || true
+
+      - name: Mark server stopped in the issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$ISSUE_NUM" ]; then
+            gh issue comment "$ISSUE_NUM" --repo "$GITHUB_REPOSITORY" \
+              --body "Server stopped: the run finished or was cancelled. Logs: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
 
       - name: Upload logs
         if: always()
