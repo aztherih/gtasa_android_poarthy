@@ -79,16 +79,20 @@ extern "C" void PortSampProcess(void);
 #ifdef GTASA_PORT_SAMP
 #include <strings.h>
 #include "samp/samp_bridge.h"
+#include "samp/samp_protocol.h"
 #include "Core/Clock.h"
 #include "Core/FileLoader.h"
 #include "Core/World.h"
 #include "Renderer/Streaming.h"
 #include "Renderer/weather.h"
 #include "Peds/Ped.h"
+#include "Peds/CivilianPed.h"
+#include "Peds/PedType.h"
 #include "Peds/PlayerPed.h"
 #include "Peds/PedIntelligence.h"
 #include "Task/TaskBasic.h"
 #include "Task/TaskPlayer.h"
+#include "Control/CarCtrl.h"
 
 // ---- SA-MP-only mode ----
 // The app boots straight into SA-MP: no start-up movies, no frontend menu and no
@@ -293,6 +297,186 @@ static unsigned long long SampMillis()
     return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000L);
 }
 
+// ---- Remote players, vehicles and actors ----
+static CVehicle *sampVehicles[SAMP_MAX_VEHICLES];
+static CPed *sampPlayers[SAMP_MAX_PLAYERS];
+static CPed *sampActors[SAMP_MAX_ACTORS];
+static float sampVehiclePos[SAMP_MAX_VEHICLES][3];
+static float sampVehicleAngle[SAMP_MAX_VEHICLES];
+static float sampPlayerPos[SAMP_MAX_PLAYERS][3];
+static float sampPlayerAngle[SAMP_MAX_PLAYERS];
+static float sampActorPos[SAMP_MAX_ACTORS][3];
+static float sampActorAngle[SAMP_MAX_ACTORS];
+
+static bool SampLoadPedModel(int skin)
+{
+    if (skin < 0)
+        skin = 0;
+    if (skin == 0)
+        CStreaming::RequestSpecialModel(0, "player",
+                                        STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+    else
+        CStreaming::RequestModel(skin, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+    CStreaming::LoadAllRequestedModels(false);
+    return CStreaming::HasModelLoaded(skin);
+}
+
+static void SampTickRemoteVehicles(void)
+{
+    SampRemoteVehicleInfo info;
+    for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
+    {
+        int active = PortSampGetRemoteVehicle(i, &info);
+        CVehicle *vehicle = sampVehicles[i];
+        if (!active)
+        {
+            if (vehicle != NULL)
+            {
+                CWorld::Remove(vehicle);
+                CWorld::RemoveReferencesToDeletedObject(vehicle);
+                delete vehicle;
+                sampVehicles[i] = NULL;
+            }
+            continue;
+        }
+        if (vehicle == NULL)
+        {
+            CStreaming::RequestModel(info.model, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+            CStreaming::LoadAllRequestedModels(false);
+            if (!CStreaming::HasModelLoaded(info.model))
+                continue;
+            vehicle = CCarCtrl::CreateCarForScript(info.model, CVector(info.pos[0], info.pos[1], info.pos[2]), false);
+            if (vehicle == NULL)
+                continue;
+            vehicle->SetHeading(info.angle);
+            vehicle->m_colour1 = (uint8)info.colour1;
+            vehicle->m_colour2 = (uint8)info.colour2;
+            sampVehicles[i] = vehicle;
+            for (int k = 0; k < 3; ++k)
+                sampVehiclePos[i][k] = info.pos[k];
+            sampVehicleAngle[i] = info.angle;
+            char line[128];
+            snprintf(line, sizeof(line), "created remote vehicle id=%d model=%d", i, info.model);
+            SampLog(line);
+        }
+        else
+        {
+            bool moved = false;
+            for (int k = 0; k < 3; ++k)
+            {
+                if (fabsf(sampVehiclePos[i][k] - info.pos[k]) > 0.02f)
+                    moved = true;
+            }
+            if (fabsf(sampVehicleAngle[i] - info.angle) > 0.5f)
+                moved = true;
+            if (moved)
+            {
+                vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2]));
+                vehicle->SetHeading(info.angle);
+                for (int k = 0; k < 3; ++k)
+                    sampVehiclePos[i][k] = info.pos[k];
+                sampVehicleAngle[i] = info.angle;
+            }
+        }
+    }
+}
+
+static void SampTickRemotePeds(bool actors)
+{
+    int count = actors ? SAMP_MAX_ACTORS : SAMP_MAX_PLAYERS;
+    for (int i = 0; i < count; ++i)
+    {
+        CPed *&slot = actors ? sampActors[i] : sampPlayers[i];
+        float pos[3];
+        float angle = 0.0f;
+        int skin = 0;
+        bool active;
+        if (actors)
+        {
+            SampRemoteActorInfo a;
+            active = PortSampGetRemoteActor(i, &a) != 0;
+            for (int k = 0; k < 3; ++k)
+                pos[k] = a.pos[k];
+            angle = a.angle;
+            skin = a.skin;
+        }
+        else
+        {
+            SampRemotePlayerInfo p;
+            active = PortSampGetRemotePlayer(i, &p) != 0;
+            if (active && p.skin <= 0)
+                active = false;  // skin not received yet
+            for (int k = 0; k < 3; ++k)
+                pos[k] = p.pos[k];
+            angle = p.angle;
+            skin = p.skin;
+        }
+        if (!active)
+        {
+            if (slot != NULL)
+            {
+                CWorld::Remove(slot);
+                CWorld::RemoveReferencesToDeletedObject(slot);
+                delete slot;
+                slot = NULL;
+            }
+            continue;
+        }
+        float *lastPos = actors ? sampActorPos[i] : sampPlayerPos[i];
+        float &lastAngle = actors ? sampActorAngle[i] : sampPlayerAngle[i];
+        if (slot == NULL)
+        {
+            if (!SampLoadPedModel(skin))
+                continue;
+            CCivilianPed *ped = new CCivilianPed(PEDTYPE_CIVMALE, (UInt32)skin);
+            ped->SetPosition(CVector(pos[0], pos[1], pos[2]));
+            ped->SetHeading(angle);
+            ped->SetCharCreatedBy(MISSION_CHAR);
+            if (actors)
+                ped->GetPedIntelligence()->AddTaskDefault(
+                    new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
+            CWorld::Add(ped);
+            slot = ped;
+            for (int k = 0; k < 3; ++k)
+                lastPos[k] = pos[k];
+            lastAngle = angle;
+            char line[128];
+            snprintf(line, sizeof(line), "created remote %s id=%d skin=%d", actors ? "actor" : "player", i, skin);
+            SampLog(line);
+        }
+        else
+        {
+            bool moved = false;
+            for (int k = 0; k < 3; ++k)
+            {
+                if (fabsf(lastPos[k] - pos[k]) > 0.05f)
+                    moved = true;
+            }
+            if (fabsf(lastAngle - angle) > 1.0f)
+                moved = true;
+            if (moved)
+            {
+                slot->SetPosition(CVector(pos[0], pos[1], pos[2]));
+                slot->SetHeading(angle);
+                for (int k = 0; k < 3; ++k)
+                    lastPos[k] = pos[k];
+                lastAngle = angle;
+            }
+        }
+    }
+}
+
+static void SampTickRemote(unsigned long long now)
+{
+    static unsigned long long lastRemote = 0;
+    if (now - lastRemote < 150)
+        return;
+    lastRemote = now;
+    SampTickRemoteVehicles();
+    SampTickRemotePeds(true);
+    SampTickRemotePeds(false);
+}
+
 // Apply the SA-MP state to the game and send the local on-foot sync.
 static void PortSampTick(void)
 {
@@ -415,6 +599,8 @@ static void PortSampTick(void)
         lastWeather = u.weatherSerial;
         CWeather::ForceWeatherNow((int16)u.weather);
     }
+    if (u.connected)
+        SampTickRemote(SampMillis());
 }
 #endif  // GTASA_PORT_SAMP
 
