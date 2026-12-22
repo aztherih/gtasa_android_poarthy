@@ -15,6 +15,9 @@ add_subdirectory("${RAKNET_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/raknet" EXC
 
 add_executable(samp_test_client samp_test_client.cpp samp_client.cpp)
 target_link_libraries(samp_test_client PRIVATE raknet)
+target_include_directories(samp_test_client PRIVATE
+  "${RAKNET_SOURCE_DIR}/Include"
+  "${RAKNET_SOURCE_DIR}/Include/raknet")
 if(UNIX)
   target_link_libraries(samp_test_client PRIVATE pthread)
 endif()

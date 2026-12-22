@@ -3,6 +3,7 @@
 #define SAMP_CLIENT_H
 
 #include <stdint.h>
+#include "samp_protocol.h"
 
 namespace RakNet
 {
