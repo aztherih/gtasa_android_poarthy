@@ -3,7 +3,7 @@ name: Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, samp-client]
     paths:
       - 'port/android/**'
       - 'port/linux/**'
@@ -106,19 +106,25 @@ jobs:
       - name: Decode release signing key
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD_VALUE: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS_VALUE: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD_VALUE: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          test -n "$SIGNING_KEYSTORE_BASE64"
-          mkdir -p port/android/keystore
-          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > port/android/keystore/release.keystore
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            mkdir -p port/android/keystore
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > port/android/keystore/release.keystore
+            echo "SIGNING_STORE_FILE=../keystore/release.keystore" >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PASSWORD=$SIGNING_STORE_PASSWORD_VALUE" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_ALIAS=$SIGNING_KEY_ALIAS_VALUE" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_PASSWORD=$SIGNING_KEY_PASSWORD_VALUE" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No release signing secrets; the APK is signed with the repository sideload key."
+          fi
 
       - name: Build release APK
         working-directory: port/android
         env:
           USE_CCACHE: '1'
-          SIGNING_STORE_FILE: ../keystore/release.keystore
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace --build-cache
 
       - name: Verify APK and signature

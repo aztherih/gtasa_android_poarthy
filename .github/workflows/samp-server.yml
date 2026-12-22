@@ -1,0 +1,117 @@
+name: SA-MP test server (Tailscale)
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Minutes to keep the server running (1-120)'
+        required: false
+        default: '30'
+
+permissions:
+  contents: read
+
+env:
+  OMP_VERSION: v1.6.7.3218
+  OMP_TARBALL: open.mp-linux-x86.tar.gz
+
+jobs:
+  test-server:
+    name: open.mp server on the tailnet
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch open.mp server
+        run: |
+          mkdir -p deps/omp
+          curl -fsSL -o /tmp/omp.tar.gz \
+            "https://github.com/openmultiplayer/open.mp/releases/download/${OMP_VERSION}/${OMP_TARBALL}"
+          tar xzf /tmp/omp.tar.gz -C deps/omp
+          test -x deps/omp/Server/omp-server
+
+      - name: Install 32-bit runtime for the open.mp server
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libc6:i386 libstdc++6:i386 libatomic1:i386 zlib1g:i386
+
+      - name: Fetch open.mp RakNet (client build)
+        run: sh port/linux/platform/samp/fetch-raknet.sh deps/raknet
+
+      - name: Build protocol test client
+        run: |
+          cmake -S port/linux/platform/samp -B build/samp -DCMAKE_BUILD_TYPE=Release \
+            -DRAKNET_SOURCE_DIR="$PWD/deps/raknet"
+          cmake --build build/samp --target samp_test_client -j 4
+
+      - name: Join Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+
+      - name: Start open.mp test server
+        run: |
+          TS_IP=$(tailscale ip -4 | head -n 1)
+          echo "TS_IP=$TS_IP" >> "$GITHUB_ENV"
+          echo "TS_IP=$TS_IP" > "$RUNNER_TEMP/ts_ip.txt"
+          cd deps/omp/Server
+          cp "$GITHUB_WORKSPACE/port/linux/platform/samp/test-server/config.json" config.json
+          ./omp-server > "$GITHUB_WORKSPACE/server.out" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/server.pid"
+          for i in $(seq 1 60); do
+            if grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"; then break; fi
+            sleep 1
+          done
+          cat "$GITHUB_WORKSPACE/server.out"
+          grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"
+
+      - name: Probe the server over the tailnet interface
+        run: ./build/samp/samp_test_client "$TS_IP" 7777 TailscaleProbe
+
+      - name: Publish connection details
+        run: |
+          {
+            echo "## SA-MP test server is up"
+            echo ""
+            echo "- Address: \`${TS_IP}:7777\`"
+            echo "- Server name: GTASA port SA-MP test server"
+            echo "- Password: none"
+            echo "- Runtime: ${{ inputs.duration_minutes }} minutes (job ends after that)"
+            echo ""
+            echo "Join the same tailnet, then connect to the address above."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep server alive
+        run: |
+          MINUTES="${{ inputs.duration_minutes }}"
+          case "$MINUTES" in (*[!0-9]*|'') echo "duration_minutes must be a number"; exit 1;; esac
+          if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 120 ]; then
+            echo "duration_minutes must be between 1 and 120"
+            exit 1
+          fi
+          sleep $((MINUTES * 60))
+
+      - name: Show server logs
+        if: always()
+        run: |
+          echo "---- server.out ----"
+          cat server.out || true
+          echo "---- log.txt ----"
+          cat deps/omp/Server/log.txt || true
+
+      - name: Stop server
+        if: always()
+        run: kill "$(cat server.pid)" 2>/dev/null || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: samp-tailnet-server-logs
+          path: |
+            server.out
+            deps/omp/Server/log.txt
+          if-no-files-found: warn
