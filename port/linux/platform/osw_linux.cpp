@@ -76,6 +76,346 @@ extern "C" void PortSampProcess(void);
 #include "Audio/PC/GameAudioEvents.h"
 #include "Renderer/PostEffects.h"
 
+#ifdef GTASA_PORT_SAMP
+#include <strings.h>
+#include "samp/samp_bridge.h"
+#include "Core/Clock.h"
+#include "Core/FileLoader.h"
+#include "Core/World.h"
+#include "Renderer/Streaming.h"
+#include "Renderer/weather.h"
+#include "Peds/Ped.h"
+#include "Peds/PlayerPed.h"
+#include "Peds/PedIntelligence.h"
+#include "Task/TaskBasic.h"
+#include "Task/TaskPlayer.h"
+
+// ---- SA-MP-only mode ----
+// The app boots straight into SA-MP: no start-up movies, no frontend menu and no
+// missions. The server drives the local player, camera, clock and weather.
+static bool SampFileExists(const char *name)
+{
+    FILE *file = fopen(name, "rb");
+    if (file == NULL)
+        return false;
+    fclose(file);
+    return true;
+}
+
+static void SampLog(const char *message)
+{
+    fprintf(stderr, "samp: %s\n", message);
+    fflush(stderr);
+}
+
+extern "C" int PortSampOnlyMode(void)
+{
+    return getenv("GTASA_SAMP_ONLY") != NULL ? 1 : 0;
+}
+
+// Add the SA-MP IMG archives to the streaming list before the directory is read.
+extern "C" void PortSampPrepareWorldAssets(void)
+{
+    if (!PortSampOnlyMode())
+        return;
+    if (SampFileExists("SAMP\\CUSTOM.IMG"))
+    {
+        CStreaming::AddImageToList("SAMP\\CUSTOM.IMG", true);
+        SampLog("added image SAMP\\CUSTOM.IMG");
+    }
+    if (SampFileExists("SAMP\\SAMP.IMG"))
+    {
+        CStreaming::AddImageToList("SAMP\\SAMP.IMG", true);
+        SampLog("added image SAMP\\SAMP.IMG");
+    }
+}
+
+// Load the SA-MP object definitions before the first IPL starts streaming.
+extern "C" void PortSampLoadWorldObjectTypes(void)
+{
+    if (!PortSampOnlyMode())
+        return;
+    if (SampFileExists("SAMP\\CUSTOM.IDE"))
+    {
+        CFileLoader::LoadObjectTypes("SAMP\\CUSTOM.IDE");
+        SampLog("loaded SAMP\\CUSTOM.IDE");
+    }
+    if (SampFileExists("SAMP\\SAMP.IDE"))
+    {
+        CFileLoader::LoadObjectTypes("SAMP\\SAMP.IDE");
+        SampLog("loaded SAMP\\SAMP.IDE");
+    }
+}
+
+// Load the SA-MP object placements and the aggregate SA-MP collision file.
+extern "C" void PortSampLoadWorldScene(void)
+{
+    if (!PortSampOnlyMode())
+        return;
+    if (SampFileExists("SAMP\\SAMP.IPL"))
+    {
+        CFileLoader::LoadScene("SAMP\\SAMP.IPL");
+        SampLog("loaded SAMP\\SAMP.IPL");
+    }
+
+    // SAMPCOL.IMG is a VER2 IMG that holds one aggregate file, AllSAMPCOLs.col.
+    FILE *file = fopen("SAMP\\SAMPCOL.IMG", "rb");
+    if (file == NULL)
+    {
+        SampLog("no SAMP\\SAMPCOL.IMG (custom collision skipped)");
+        return;
+    }
+    char tag[4];
+    int32 entries = 0;
+    if (fread(tag, 1, 4, file) != 4 || fread(&entries, 1, 4, file) != 4 || entries <= 0 || entries > 4096)
+    {
+        fclose(file);
+        SampLog("SAMP\\SAMPCOL.IMG has a bad header");
+        return;
+    }
+    struct SampImgEntry
+    {
+        uint32 posn;
+        uint16 size;
+        uint16 realSize;
+        char name[24];
+    };
+    bool found = false;
+    SampImgEntry colEntry;
+    memset(&colEntry, 0, sizeof(colEntry));
+    for (int32 i = 0; i < entries; ++i)
+    {
+        SampImgEntry entry;
+        if (fread(&entry, sizeof(entry), 1, file) != 1)
+            break;
+        entry.name[23] = 0;
+        if (strncasecmp(entry.name, "allsampcols.col", 15) == 0)
+        {
+            colEntry = entry;
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+    {
+        fclose(file);
+        SampLog("SAMP\\SAMPCOL.IMG has no AllSAMPCOLs.col");
+        return;
+    }
+    fseek(file, 0, SEEK_END);
+    long fileSize = ftell(file);
+    long offset = (long)colEntry.posn * 2048L;
+    uint32 sectors = colEntry.realSize != 0 ? colEntry.realSize : colEntry.size;
+    long length = (long)sectors * 2048L;
+    if (offset < 0 || offset >= fileSize)
+    {
+        fclose(file);
+        SampLog("SAMP\\SAMPCOL.IMG has a bad collision offset");
+        return;
+    }
+    if (length <= 0 || offset + length > fileSize)
+        length = fileSize - offset;
+    uint8 *buffer = (uint8 *)malloc((size_t)length);
+    if (buffer == NULL)
+    {
+        fclose(file);
+        return;
+    }
+    fseek(file, offset, SEEK_SET);
+    size_t got = fread(buffer, 1, (size_t)length, file);
+    fclose(file);
+    if (got > 0)
+    {
+        CFileLoader::LoadCollisionFileFirstTime(buffer, (uint32)got, LEVEL_GENERIC);
+        char line[128];
+        snprintf(line, sizeof(line), "loaded SAMP\\SAMPCOL.IMG collision (%u bytes)", (unsigned)got);
+        SampLog(line);
+    }
+    free(buffer);
+}
+
+// Swap the local player's skin (model 0 is the special CJ player model).
+static void SampApplySkin(CPlayerPed *ped, int skin)
+{
+    if (ped == NULL)
+        return;
+    if (skin < 0)
+        skin = 0;
+    int32 model = (int32)skin;
+    if (model == 0)
+    {
+        CStreaming::RequestSpecialModel(0, "player",
+                                        STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+    }
+    else
+    {
+        CStreaming::RequestModel(model, STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+    }
+    CStreaming::LoadAllRequestedModels(true);
+    if (!CStreaming::HasModelLoaded(model))
+    {
+        char line[96];
+        snprintf(line, sizeof(line), "skin model %d did not load", (int)model);
+        SampLog(line);
+        return;
+    }
+    int32 animGroup = ped->m_motionAnimGroup;
+    ped->DeleteRwObject();
+    ped->m_nModelIndex = -1;
+    ped->SetModelIndex(model);
+    ped->m_motionAnimGroup = (AssocGroupId)animGroup;
+}
+
+static CPlayerPed *SampCreateLocalPed(int skin)
+{
+    if (!CStreaming::HasModelLoaded(0))
+    {
+        CStreaming::RequestSpecialModel(0, "player",
+                                        STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+        CStreaming::LoadAllRequestedModels(true);
+    }
+    CPlayerPed::SetupPlayerPed(0);
+    CPlayerPed *ped = CWorld::Players[0].pPed;
+    if (ped == NULL)
+        return NULL;
+    ped->m_nPedFlags.bAllowMedicsToReviveMe = false;
+    ped->SetCharCreatedBy(MISSION_CHAR);
+    ped->GetPedIntelligence()->AddTaskDefault(new CTaskSimplePlayerOnFoot(), false);
+    SampLog("created local player ped");
+    SampApplySkin(ped, skin);
+    return ped;
+}
+
+static unsigned long long SampMillis()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000L);
+}
+
+// Apply the SA-MP state to the game and send the local on-foot sync.
+static void PortSampTick(void)
+{
+    static bool havePed = false;
+    static unsigned int lastTeleport = 0;
+    static unsigned int lastSkin = 0;
+    static unsigned int lastCamera = 0;
+    static unsigned int lastTime = 0;
+    static unsigned int lastWeather = 0;
+    static unsigned int lastInterior = 0;
+    static unsigned int lastSpawn = 0;
+    static unsigned long long lastSync = 0;
+    static int loggedPhase = -1;
+
+    SampGameUpdate u;
+    PortSampGetGameUpdate(&u);
+    int phase = !u.connected ? 0 : (u.spawned ? 3 : (u.hasSpawnInfo ? 2 : 1));
+    if (phase != loggedPhase)
+    {
+        char line[96];
+        snprintf(line, sizeof(line), "game phase -> %d (spawned=%d hasSpawnInfo=%d skin=%d)", phase, u.spawned,
+                 u.hasSpawnInfo, u.skin);
+        SampLog(line);
+        loggedPhase = phase;
+    }
+
+    bool wantPed = u.connected && !u.spectating && (u.spawned || u.hasSpawnInfo);
+    CPlayerPed *ped = CWorld::Players[0].pPed;
+    if (wantPed)
+    {
+        if (!havePed || ped == NULL)
+        {
+            ped = SampCreateLocalPed(u.skin);
+            if (ped != NULL)
+            {
+                havePed = true;
+                lastTeleport = 0;
+                lastSkin = u.skinSerial;
+                lastSpawn = u.spawnSerial;
+            }
+        }
+        if (ped != NULL)
+        {
+            if (u.teleportSerial != lastTeleport)
+            {
+                ped->SetPosition(CVector(u.pos[0], u.pos[1], u.pos[2]));
+                ped->SetHeading(u.angle);
+                ped->SetHealth(u.health < 1.0f ? 1.0f : u.health);
+                ped->SetArmour(u.armour);
+                lastTeleport = u.teleportSerial;
+                char line[128];
+                snprintf(line, sizeof(line), "teleport local ped to %.2f,%.2f,%.2f heading %.1f", u.pos[0], u.pos[1],
+                         u.pos[2], u.angle);
+                SampLog(line);
+            }
+            if (u.skinSerial != lastSkin)
+            {
+                SampApplySkin(ped, u.skin);
+                lastSkin = u.skinSerial;
+            }
+            if (u.interiorSerial != lastInterior)
+            {
+                ped->m_nAreaCode = (uint8)u.interior;
+                lastInterior = u.interiorSerial;
+            }
+            if (u.spawnSerial != lastSpawn && u.spawned)
+            {
+                lastSpawn = u.spawnSerial;
+                ped->SetHealth(100.0f);
+            }
+
+            unsigned long long now = SampMillis();
+            if (u.spawned && now - lastSync >= 50)
+            {
+                lastSync = now;
+                CVector pos = ped->GetPosition();
+                CVector &vel = ped->GetMoveSpeed();
+                int health = (int)(ped->GetHealth() + 0.5f);
+                int armour = (int)(ped->GetArmour() + 0.5f);
+                const float p[3] = {pos.x, pos.y, pos.z};
+                const float v[3] = {vel.x, vel.y, vel.z};
+                PortSampSendOnFootSync(p, ped->GetHeading(), health, armour, v, 0);
+            }
+        }
+    }
+    else if (havePed)
+    {
+        if (CWorld::Players[0].pPed != NULL)
+            CPlayerPed::RemovePlayerPed(0);
+        havePed = false;
+        lastTeleport = 0;
+        lastSkin = 0;
+        SampLog("removed local player ped");
+    }
+
+    if (u.cameraSerial != lastCamera)
+    {
+        lastCamera = u.cameraSerial;
+        if (u.cameraMode == 1)
+        {
+            TheCamera.SetCamPositionForFixedMode(CVector(u.cameraPos[0], u.cameraPos[1], u.cameraPos[2]),
+                                                 CVector(0.0f, 0.0f, 1.0f));
+            TheCamera.TakeControlNoEntity(CVector(u.cameraLookAt[0], u.cameraLookAt[1], u.cameraLookAt[2]),
+                                          u.cameraCut ? 2 : 0, 1);
+        }
+        else if (u.cameraMode == 2)
+        {
+            TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
+        }
+    }
+    if (u.timeSerial != lastTime && u.timeSerial != 0)
+    {
+        lastTime = u.timeSerial;
+        CClock::SetGameClock((uint8)u.hour, (uint8)u.minute, 0);
+    }
+    if (u.weatherSerial != lastWeather && u.weatherSerial != 0)
+    {
+        lastWeather = u.weatherSerial;
+        CWeather::ForceWeatherNow((int16)u.weather);
+    }
+}
+#endif  // GTASA_PORT_SAMP
+
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----
 
 extern "C" {
@@ -2238,6 +2578,14 @@ int main(int argc, char **argv)
             SampleFrameRate();
             switch (gGameState) {
             case GS_START_UP:
+#ifdef GTASA_PORT_SAMP
+                if (PortSampOnlyMode())
+                {
+                    // SA-MP-only app: skip the offline splash screens and movies.
+                    gGameState = GS_INIT_ONCE;
+                    break;
+                }
+#endif
                 CLoadingScreen::LoadSplashes(true, false);
                 CLoadingScreen::Init(true, true);
                 CLoadingScreen::DoPCTitleFadeIn();
@@ -2315,6 +2663,16 @@ int main(int argc, char **argv)
 
                 ReleaseVideoPlayer();
 
+#ifdef GTASA_PORT_SAMP
+                if (PortSampOnlyMode())
+                {
+                    if (!CGame::InitialiseEssentialsAfterRW())
+                        RsGlobal.quit = TRUE;
+                    CGame::InitialiseCoreDataAfterRW();
+                    gGameState = GS_INIT_PLAYING_GAME;
+                    break;
+                }
+#endif
                 CLoadingScreen::Init(true, false);
                 CLoadingScreen::DoPCTitleFadeIn();
                 if (!CGame::InitialiseEssentialsAfterRW())
@@ -2352,6 +2710,17 @@ int main(int argc, char **argv)
                     break;
                 // fall through, as osw.cpp's does
             case GS_INIT_PLAYING_GAME:
+#ifdef GTASA_PORT_SAMP
+                if (PortSampOnlyMode())
+                {
+                    InitialiseGame();
+                    gGameState = GS_PLAYING_GAME;
+                    FrontEndMenuManager.m_MainMenu = false;
+                    AudioEngine.InitialisePostLoading();
+                    SampLog("world loaded, entering SA-MP play state");
+                    break;
+                }
+#endif
                 AudioEngine.StartLoadingTune();
                 InitialiseGame();
                 gGameState = GS_PLAYING_GAME;
@@ -2363,6 +2732,10 @@ int main(int argc, char **argv)
                     FrontEndMenuManager.m_PrefsFrameLimiter = atoi(limiter) != 0;
                 break;
             case GS_PLAYING_GAME: {
+#ifdef GTASA_PORT_SAMP
+                if (PortSampOnlyMode())
+                    PortSampTick();
+#endif
 #if defined(GTA_FIXES)
                 if (bRWInitialised) {  // the frame limit (#4932)
                     WaitForFrameLimit();

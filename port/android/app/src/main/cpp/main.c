@@ -33,8 +33,8 @@
 #define PORT_VERSION "26.1.5-touch"
 #endif
 
-/* The folder the player copies the PC game into (GateActivity checks it too). */
-#define GAME_DIR "/storage/emulated/0/GTA-SA"
+/* The SA-MP-only app uses its own data folder, separate from the offline game. */
+#define GAME_DIR "/storage/emulated/0/GTASA-SAMP"
 
 extern int gtasa_main(int argc, char **argv);
 
@@ -68,6 +68,13 @@ extern int PortSampSendChat(const char *message);
 extern void PortSampGetStatus(char *out, int outSize);
 extern int PortSampPopChat(char *out, int outSize);
 extern int PortSampPopLog(char *out, int outSize);
+extern int PortSampGetPhase(void);
+extern int PortSampGetClassCount(void);
+extern int PortSampGetSelectedClass(void);
+extern int PortSampHasSpawnInfo(void);
+extern int PortSampIsSpawned(void);
+extern int PortSampRequestClass(int classId);
+extern int PortSampRequestSpawn(void);
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIEnv *env, jclass clazz, jboolean paused)
 {
@@ -162,6 +169,56 @@ JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampPopLog(
     if (!PortSampPopLog(buffer, (int)sizeof(buffer)))
         return NULL;
     return (*env)->NewStringUTF(env, buffer);
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetPhase(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampGetPhase();
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetClassCount(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampGetClassCount();
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetSelectedClass(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampGetSelectedClass();
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampHasSpawnInfo(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampHasSpawnInfo() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampIsSpawned(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampIsSpawned() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampRequestClass(JNIEnv *env, jclass clazz,
+                                                                                      jint classId)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampRequestClass((int)classId) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampRequestSpawn(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampRequestSpawn() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadAxis(JNIEnv *env, jclass clazz, jint axis,
@@ -477,6 +534,16 @@ int main(int argc, char **argv)
     setenv("GTASA_USER_DIR", user, 1);
     /* SA-MP client: log to <user>/samp.log and queue debug lines for the game UI */
     PortSampInit(user);
+
+    /* SA-MP-only mode: skip the offline intro, menu, missions and saves, and mount
+     * the SA-MP assets from <game folder>/SAMP. */
+    setenv("GTASA_SAMP_ONLY", "1", 1);
+    {
+        char sampDir[1200];
+        snprintf(sampDir, sizeof(sampDir), "%s/SAMP", dir);
+        setenv("GTASA_SAMP_DATA", sampDir, 1);
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "SA-MP data %s", sampDir);
+    }
 
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "game data %s", dir);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "user files %s", user);

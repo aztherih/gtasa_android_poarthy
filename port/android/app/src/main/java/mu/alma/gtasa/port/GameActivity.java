@@ -65,6 +65,14 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private AlertDialog sampLogDialog;
     private TextView sampLogView;
     private boolean sampLogPolling;
+    private TextView sampStatusBadge;
+    private TextView sampChatOverlay;
+    private LinearLayout sampClassBar;
+    private int sampClassBarPhase = -1;
+    private int sampClassBarCount = -1;
+    private int sampClassBarSelected = -2;
+    private AlertDialog sampChatDialog;
+    private boolean sampAutoConnected;
     private final StringBuilder sampLogHistory = new StringBuilder();
     private final Runnable sampLogPoll = new Runnable() {
         @Override
@@ -91,8 +99,18 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         public void run() {
             if (!sampPolling)
                 return;
+            int phase = nativeSampGetPhase();
+            String status = nativeSampGetStatus();
             if (sampStatusView != null)
-                sampStatusView.setText(nativeSampGetStatus());
+                sampStatusView.setText(status);
+            if (sampStatusBadge != null) {
+                String badge = phase == 0 ? "SA-MP: offline"
+                        : phase == 1 ? "SA-MP: connecting..."
+                        : phase == 2 ? "SA-MP: pick a class, then Spawn"
+                        : "SA-MP: in game";
+                if (!badge.contentEquals(sampStatusBadge.getText()))
+                    sampStatusBadge.setText(badge);
+            }
             String line;
             boolean added = false;
             while ((line = nativeSampPopChat()) != null) {
@@ -103,6 +121,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             }
             if (added && sampChatView != null)
                 sampChatView.setText(sampHistory);
+            if (added && sampChatOverlay != null)
+                sampChatOverlay.setText(tailLines(sampHistory, 6));
+            updateSampClassBar(phase);
             sampHandler.postDelayed(this, 250);
         }
     };
@@ -213,7 +234,176 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             sampParams.topMargin = (int) (6 * density);
             sampButton.setOnClickListener(v -> showSampDialog());
             mLayout.addView(sampButton, sampParams);
+
+            Button chatButton = new Button(this);
+            chatButton.setText("Chat");
+            chatButton.setTextSize(12);
+            chatButton.setAllCaps(false);
+            chatButton.setTextColor(0xFFF3D27A);
+            chatButton.setBackgroundColor(0x99101418);
+            chatButton.setPadding((int) (12 * density), (int) (6 * density),
+                    (int) (12 * density), (int) (6 * density));
+            RelativeLayout.LayoutParams chatButtonParams = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            chatButtonParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            chatButtonParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            chatButtonParams.rightMargin = (int) (8 * density);
+            chatButtonParams.topMargin = (int) (6 * density);
+            chatButton.setOnClickListener(v -> showSampChatDialog());
+            mLayout.addView(chatButton, chatButtonParams);
+
+            sampStatusBadge = new TextView(this);
+            sampStatusBadge.setText("SA-MP: offline");
+            sampStatusBadge.setTextColor(0xFFF3D27A);
+            sampStatusBadge.setTextSize(11);
+            sampStatusBadge.setShadowLayer(2f, 0f, 0f, Color.BLACK);
+            RelativeLayout.LayoutParams badgeParams = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            badgeParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            badgeParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            badgeParams.topMargin = (int) (38 * density);
+            mLayout.addView(sampStatusBadge, badgeParams);
+
+            sampChatOverlay = new TextView(this);
+            sampChatOverlay.setTextColor(Color.WHITE);
+            sampChatOverlay.setTextSize(11);
+            sampChatOverlay.setShadowLayer(2f, 0f, 0f, Color.BLACK);
+            sampChatOverlay.setPadding((int) (6 * density), (int) (4 * density),
+                    (int) (6 * density), (int) (4 * density));
+            sampChatOverlay.setBackgroundColor(0x66101418);
+            RelativeLayout.LayoutParams overlayParams = new RelativeLayout.LayoutParams(
+                    (int) (360 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+            overlayParams.leftMargin = (int) (8 * density);
+            overlayParams.bottomMargin = (int) (8 * density);
+            mLayout.addView(sampChatOverlay, overlayParams);
+
+            sampClassBar = new LinearLayout(this);
+            sampClassBar.setOrientation(LinearLayout.HORIZONTAL);
+            sampClassBar.setGravity(Gravity.CENTER);
+            sampClassBar.setBackgroundColor(0xAA101418);
+            sampClassBar.setPadding((int) (6 * density), (int) (4 * density),
+                    (int) (6 * density), (int) (4 * density));
+            sampClassBar.setVisibility(View.GONE);
+            RelativeLayout.LayoutParams barParams = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            barParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+            barParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            barParams.bottomMargin = (int) (14 * density);
+            mLayout.addView(sampClassBar, barParams);
         }
+
+        // connect to the server chosen in the launcher
+        if (!sampAutoConnected && getIntent() != null) {
+            final String host = getIntent().getStringExtra("samp_host");
+            final String nick = getIntent().getStringExtra("samp_nick");
+            final int port = getIntent().getIntExtra("samp_port", 7777);
+            if (host != null && nick != null && !host.isEmpty() && !nick.isEmpty()) {
+                sampAutoConnected = true;
+                sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick), 2000);
+            }
+        }
+        startSampPolling();
+    }
+
+    private static String tailLines(StringBuilder history, int maxLines) {
+        String[] lines = history.toString().split("\n");
+        int start = Math.max(0, lines.length - maxLines);
+        StringBuilder out = new StringBuilder();
+        for (int i = start; i < lines.length; i++) {
+            if (i > start)
+                out.append('\n');
+            out.append(lines[i]);
+        }
+        return out.toString();
+    }
+
+    private void updateSampClassBar(int phase) {
+        if (sampClassBar == null)
+            return;
+        int count = nativeSampGetClassCount();
+        int selected = nativeSampGetSelectedClass();
+        if (phase != 2 || count <= 0) {
+            sampClassBar.setVisibility(View.GONE);
+            sampClassBarPhase = -1;
+            return;
+        }
+        if (sampClassBarPhase == phase && sampClassBarCount == count && sampClassBarSelected == selected
+                && sampClassBar.getChildCount() > 0) {
+            sampClassBar.setVisibility(View.VISIBLE);
+            return;
+        }
+        sampClassBarPhase = phase;
+        sampClassBarCount = count;
+        sampClassBarSelected = selected;
+        sampClassBar.removeAllViews();
+        float density = getResources().getDisplayMetrics().density;
+        int shown = Math.min(count, 16);
+        for (int i = 0; i < shown; i++) {
+            final int classId = i;
+            Button button = new Button(this);
+            button.setText("Class " + (i + 1));
+            button.setTextSize(11);
+            button.setAllCaps(false);
+            button.setTextColor(i == selected ? 0xFF101418 : 0xFFF3D27A);
+            button.setBackgroundColor(i == selected ? 0xFFF3D27A : 0xCC1A2228);
+            button.setPadding((int) (8 * density), (int) (2 * density),
+                    (int) (8 * density), (int) (2 * density));
+            button.setMinimumWidth(0);
+            button.setMinimumHeight(0);
+            button.setOnClickListener(v -> {
+                nativeSampRequestClass(classId);
+                sampClassBarSelected = -2;
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = (int) (2 * density);
+            params.rightMargin = (int) (2 * density);
+            sampClassBar.addView(button, params);
+        }
+        Button spawnButton = new Button(this);
+        spawnButton.setText("Spawn");
+        spawnButton.setTextSize(12);
+        spawnButton.setAllCaps(false);
+        spawnButton.setTextColor(0xFF101418);
+        spawnButton.setBackgroundColor(0xFF7ED957);
+        spawnButton.setPadding((int) (10 * density), (int) (2 * density),
+                (int) (10 * density), (int) (2 * density));
+        spawnButton.setMinimumWidth(0);
+        spawnButton.setMinimumHeight(0);
+        spawnButton.setOnClickListener(v -> nativeSampRequestSpawn());
+        LinearLayout.LayoutParams spawnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spawnParams.leftMargin = (int) (6 * density);
+        sampClassBar.addView(spawnButton, spawnParams);
+        sampClassBar.setVisibility(View.VISIBLE);
+    }
+
+    private void showSampChatDialog() {
+        if (sampChatDialog != null && sampChatDialog.isShowing())
+            return;
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (12 * density), (int) (8 * density),
+                (int) (12 * density), (int) (8 * density));
+        final EditText input = new EditText(this);
+        input.setHint("Message or /command");
+        input.setSingleLine(true);
+        box.addView(input);
+        sampChatDialog = new AlertDialog.Builder(this)
+                .setTitle("SA-MP chat")
+                .setView(box)
+                .setPositiveButton("Send", (dialog, which) -> {
+                    String text = input.getText().toString();
+                    if (!text.isEmpty())
+                        nativeSampSendChat(text);
+                })
+                .setNegativeButton("Close", null)
+                .create();
+        sampChatDialog.setOnDismissListener(dialog -> sampChatDialog = null);
+        sampChatDialog.show();
     }
 
     private void showSampDialog() {
@@ -337,10 +527,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 .setView(box)
                 .setNegativeButton("Close", null)
                 .create();
-        sampDialog.setOnDismissListener(dialog -> {
-            stopSampPolling();
-            sampDialog = null;
-        });
+        sampDialog.setOnDismissListener(dialog -> sampDialog = null);
         sampDialog.show();
         startSampPolling();
     }
@@ -545,8 +732,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         super.onResume();
         resumed = true;
         nativeSetPaused(false);
-        if (sampDialog != null && sampDialog.isShowing())
-            startSampPolling();
+        startSampPolling();
         if (sampLogDialog != null && sampLogDialog.isShowing())
             startSampLogPolling();
         if (aiming)
@@ -658,6 +844,20 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static native String nativeSampPopChat();
 
     private static native String nativeSampPopLog();
+
+    private static native int nativeSampGetPhase();
+
+    private static native int nativeSampGetClassCount();
+
+    private static native int nativeSampGetSelectedClass();
+
+    private static native boolean nativeSampHasSpawnInfo();
+
+    private static native boolean nativeSampIsSpawned();
+
+    private static native boolean nativeSampRequestClass(int classId);
+
+    private static native boolean nativeSampRequestSpawn();
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {

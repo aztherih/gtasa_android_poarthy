@@ -25,7 +25,7 @@ final class LauncherSettings {
     static final String KEY_SAMP_PORT = "samp_port";
     static final String KEY_SAMP_NICK = "samp_nick";
 
-    static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
+    static final String DEFAULT_DIR = "/storage/emulated/0/GTASA-SAMP";
     static final String DEFAULT_SHADOWS = "low";
     static final String RENDERER = "gles2";
 

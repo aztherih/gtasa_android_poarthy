@@ -306,3 +306,45 @@ versionCode; APK file `GTA-SA-Port-poarthy-26.1.6-samp-7.apk`), run 50948620578
 trains; the protocol probe joins, chats and gets the echo). Tailscale test server run
 50949128936 published address `100.111.42.16:7777` for 300 minutes. The APK was not run
 on a phone; the log dialog and a device join are still unverified.
+
+## 11. SA-MP-first app: clean data folder, boot, class select, spawn (2026-12-22)
+
+- App start: `SampLauncherActivity` replaces `GateActivity` (offline tabs, saves,
+  music, community, layout editor and the old `ui/*` widgets are removed). It asks
+  for storage access, copies `data`, `models`, `audio`, `text`, `anim` and `SAMP`
+  from a source folder into the separate clean folder
+  `/storage/emulated/0/GTASA-SAMP` (deletes the old folder first; leaves out
+  movies, saves, user files, modloader and PC program files), writes
+  `launcher.conf` (`datadir=...`) and starts `GameActivity` with the server address.
+- Native boot (`GTASA_PORT_SAMP`): `GTASA_SAMP_ONLY=1` and
+  `GTASA_SAMP_DATA=<dir>/SAMP` are set in `main.c`. `osw_linux.cpp` skips the
+  splash, logo and intro movies and the frontend; `CGame::Initialise` runs with
+  `CTheScripts`/missions skipped. `PortSampPrepareWorldAssets` adds `SAMP\CUSTOM.IMG`
+  and `SAMP\SAMP.IMG` before the streaming directory is read,
+  `PortSampLoadWorldObjectTypes` loads `SAMP\SAMP.IDE`/`CUSTOM.IDE`, and
+  `PortSampLoadWorldScene` loads `SAMP\SAMP.IPL` (if present) and extracts
+  `AllSAMPCOLs.col` from `SAMP\SAMPCOL.IMG` into `LoadCollisionFileFirstTime`.
+  Ambient population, car generators and script processing are off.
+- Protocol client (`samp_client.*`): stores the class count from `RPC_PlayerInit`,
+  sends class requests (`RPC 128`, uint16), spawn requests (`RPC 129`) and spawn
+  confirmation (`RPC 52`), sends `/commands` through `RPC_PlayerCommand` (50) and
+  normal text through `RPC_PlayerChat` (101), and sends on-foot sync (packet 207,
+  raw SA-MP 0.3.7 layout). It parses spawn info (68), class response (128), spawn
+  response (129), position/facing/health/armour/skin/interior, camera pos/lookat/
+  behind, world time/weather, game text, put/remove from vehicle, spectating,
+  force class selection, stream in/out for players (32/163), vehicles (164/165)
+  and actors (171-178), plus server foot-sync packets. `samp_bridge` exposes
+  phases, class/spawn calls and a `SampGameUpdate` snapshot with change counters.
+- Game loop (`PortSampTick` in `osw_linux.cpp`): creates the local ped from the
+  spawn/class info (skin, position, heading), applies teleport/health/armour/skin/
+  interior changes, fixed or behind camera, clock and weather, and sends on-foot
+  sync every 50 ms. Remote players, vehicles and actors are stored in the client
+  and exposed through the bridge; the game-side creation is the next step.
+- Java: `GameActivity` connects automatically to the server passed by the launcher,
+  shows a status badge, a chat overlay, a Chat button/dialog, the SA-MP settings/log
+  dialog and a class bar (`Class 1..N` plus `Spawn`) while the server waits for a
+  class.
+
+Not yet verified on a phone or by a CI run at the time of writing: the new
+launcher UI, clean folder copy on device, SA-MP asset loading on device, class
+select and spawn against the test server.

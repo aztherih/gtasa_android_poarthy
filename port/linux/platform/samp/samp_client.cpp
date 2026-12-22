@@ -17,6 +17,7 @@
 #include <PacketEnumerations.h>
 #include <GetTime.h>
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,13 +124,32 @@ bool ReadDynStr8(BitStream& bs, char* out, size_t outSize)
     return bs.Read(out, (int)len);
 }
 
+bool ReadDynStr32(BitStream& bs, char* out, size_t outSize)
+{
+    uint32_t len = 0;
+    if (!bs.Read(len) || len >= outSize)
+        return false;
+    out[len] = 0;
+    if (len == 0)
+        return true;
+    return bs.Read(out, (int)len);
+}
+
+void WriteDynStr32(BitStream& bs, const char* text, size_t len)
+{
+    bs.Write((uint32_t)len);
+    if (len > 0)
+        bs.Write(text, (int)len);
+}
+
 }  // namespace
 
 SampClient::SampClient()
     : rak_(NULL)
     , state_(SAMP_STATE_DISCONNECTED)
     , playerId_(-1)
-    , worldTime_(0)
+    , worldHour_(0)
+    , worldMinute_(0)
     , weather_(0)
     , joinCount_(0)
     , initCount_(0)
@@ -146,6 +166,46 @@ SampClient::SampClient()
     lastError_[0] = 0;
     serverName_[0] = 0;
     memset(packetCounts_, 0, sizeof(packetCounts_));
+    ResetWorldState();
+}
+
+void SampClient::ResetWorldState()
+{
+    classCount_ = 0;
+    selectedClass_ = -1;
+    hasSpawnInfo_ = false;
+    memset(&spawnInfo_, 0, sizeof(spawnInfo_));
+    spawnRequested_ = false;
+    spawned_ = false;
+    spectating_ = false;
+    localSkin_ = 0;
+    localPos_[0] = localPos_[1] = localPos_[2] = 0.0f;
+    localAngle_ = 0.0f;
+    localHealth_ = 100.0f;
+    localArmour_ = 0.0f;
+    localInterior_ = 0;
+    cameraMode_ = 0;
+    cameraPos_[0] = cameraPos_[1] = cameraPos_[2] = 0.0f;
+    cameraLookAt_[0] = cameraLookAt_[1] = cameraLookAt_[2] = 0.0f;
+    cameraCut_ = 0;
+    vehicleId_ = -1;
+    vehicleSeat_ = -1;
+    teleportSerial_ = 0;
+    cameraSerial_ = 0;
+    skinSerial_ = 0;
+    timeSerial_ = 0;
+    weatherSerial_ = 0;
+    interiorSerial_ = 0;
+    spawnSerial_ = 0;
+    remotePlayerEpoch_ = 0;
+    remoteVehicleEpoch_ = 0;
+    remoteActorEpoch_ = 0;
+    for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+        remotePlayers_[i].active = false;
+    for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
+        remoteVehicles_[i].active = false;
+    for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
+        remoteActors_[i].active = false;
 }
 
 void SampClient::Log(const char* format, ...)
@@ -204,7 +264,45 @@ bool SampClient::Connect(const char* host, unsigned short port, const char* nick
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_PlayerChat, &SampClient::OnRpcChat, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ConnectionRejected, &SampClient::OnRpcConnectionRejected,
                                         this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_RequestClass, &SampClient::OnRpcRequestClass, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_RequestSpawn, &SampClient::OnRpcRequestSpawn, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetSpawnInfo, &SampClient::OnRpcSetSpawnInfo, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerPos, &SampClient::OnRpcSetPlayerPos, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerPosFindZ, &SampClient::OnRpcSetPlayerPos, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerFacingAngle, &SampClient::OnRpcSetPlayerFacingAngle,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerHealth, &SampClient::OnRpcSetPlayerHealth, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerArmour, &SampClient::OnRpcSetPlayerArmour, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerSkin, &SampClient::OnRpcSetPlayerSkin, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerInterior, &SampClient::OnRpcSetPlayerInterior, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetCameraPos, &SampClient::OnRpcSetCameraPos, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetCameraLookAt, &SampClient::OnRpcSetCameraLookAt, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetCameraBehindPlayer, &SampClient::OnRpcSetCameraBehind,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldTime, &SampClient::OnRpcWorldTime, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)29, &SampClient::OnRpcSetPlayerTime, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_Weather, &SampClient::OnRpcWeather, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_DisplayGameText, &SampClient::OnRpcGameText, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_PutPlayerInVehicle, &SampClient::OnRpcPutPlayerInVehicle,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_RemovePlayerFromVehicle,
+                                        &SampClient::OnRpcRemovePlayerFromVehicle, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_TogglePlayerSpectating, &SampClient::OnRpcToggleSpectating,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ForceClassSelection, &SampClient::OnRpcForceClassSelection,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldPlayerAdd, &SampClient::OnRpcPlayerStreamIn, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldPlayerRemove, &SampClient::OnRpcPlayerStreamOut, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldVehicleAdd, &SampClient::OnRpcVehicleStreamIn, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldVehicleRemove, &SampClient::OnRpcVehicleStreamOut, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ShowActor, &SampClient::OnRpcShowActor, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_HideActor, &SampClient::OnRpcHideActor, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetActorFacingAngle, &SampClient::OnRpcActorFacing, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetActorPos, &SampClient::OnRpcActorPos, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)178, &SampClient::OnRpcActorHealth, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)72, &SampClient::OnRpcSetPlayerColor, this);
 
+    ResetWorldState();
     state_ = SAMP_STATE_CONNECTING;
     connectTick_ = Now();
     lastStatsTick_ = 0;
@@ -265,7 +363,10 @@ void SampClient::Process()
         case ID_DISCONNECTION_NOTIFICATION:
             Log("packet: ID_DISCONNECTION_NOTIFICATION");
             if (state_ != SAMP_STATE_DISCONNECTED && state_ != SAMP_STATE_REJECTED)
+            {
+                spawned_ = false;
                 Fail("server closed the connection");
+            }
             break;
         case ID_CONNECTION_LOST:
             Log("packet: ID_CONNECTION_LOST");
@@ -288,6 +389,13 @@ void SampClient::Process()
             Log("packet: ID_INVALID_PASSWORD");
             Fail("wrong server password");
             break;
+        case SAMP_PACKET_PlayerSync:
+        {
+            BitStream bs(packet->data, packet->length, false);
+            bs.IgnoreBits(8);
+            HandleFootSyncPacket(bs);
+            break;
+        }
         default:
             // Other packets (RPCs are handled by their callbacks; sync and other
             // game packets are counted and reported in the periodic stats line).
@@ -392,11 +500,87 @@ bool SampClient::SendChat(const char* message)
         len = SAMP_MAX_CHAT_TEXT;
 
     BitStream bs;
+    if (message[0] == '/')
+    {
+        WriteDynStr32(bs, message, len);
+        bool sent = rak_->RPC((RPCID)SAMP_RPC_PlayerCommand, &bs, HIGH_PRIORITY, RELIABLE, 0, false,
+                              UNASSIGNED_NETWORK_ID, NULL);
+        Log("sent RPC_PlayerCommand (50): '%s' -> %s", message, sent ? "queued" : "FAILED");
+        return sent;
+    }
     bs.Write((uint8_t)len);
     bs.Write(message, (int)len);
     bool sent = rak_->RPC((RPCID)SAMP_RPC_PlayerChat, &bs, HIGH_PRIORITY, RELIABLE, 0, false,
                           UNASSIGNED_NETWORK_ID, NULL);
     Log("sent RPC_PlayerChat (101): %u bytes -> %s", (unsigned)len, sent ? "queued" : "FAILED");
+    return sent;
+}
+
+bool SampClient::RequestClass(int classId)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED)
+        return false;
+    if (classId < 0 || (classCount_ > 0 && classId >= classCount_))
+    {
+        Log("RequestClass refused: class %d out of range (count=%d)", classId, classCount_);
+        return false;
+    }
+    selectedClass_ = classId;
+    BitStream bs;
+    bs.Write((uint16_t)classId);
+    bool sent = rak_->RPC((RPCID)SAMP_RPC_RequestClass, &bs, HIGH_PRIORITY, RELIABLE, 0, false,
+                          UNASSIGNED_NETWORK_ID, NULL);
+    Log("sent RPC_PlayerRequestClass (128): class=%d -> %s", classId, sent ? "queued" : "FAILED");
+    return sent;
+}
+
+bool SampClient::RequestSpawn()
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED)
+        return false;
+    spawnRequested_ = true;
+    BitStream bs;
+    bool sent = rak_->RPC((RPCID)SAMP_RPC_RequestSpawn, &bs, HIGH_PRIORITY, RELIABLE, 0, false,
+                          UNASSIGNED_NETWORK_ID, NULL);
+    Log("sent RPC_PlayerRequestSpawn (129) -> %s", sent ? "queued" : "FAILED");
+    return sent;
+}
+
+bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
+                                const float velocity[3], unsigned short keys)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
+        return false;
+
+    BitStream bs;
+    bs.Write((uint8_t)SAMP_PACKET_PlayerSync);
+    bs.Write((uint16_t)0);  // left/right analog
+    bs.Write((uint16_t)0);  // up/down analog
+    bs.Write(keys);
+    bs.Write(pos[0]);
+    bs.Write(pos[1]);
+    bs.Write(pos[2]);
+    // Quaternion about the Z axis from the heading angle (degrees). The server
+    // reads this as 4 raw floats (open.mp NetworkBitStream::Read raw layout).
+    const float half = heading * 0.5f * 0.017453292519943295f;
+    bs.Write(cosf(half));
+    bs.Write(0.0f);
+    bs.Write(0.0f);
+    bs.Write(sinf(half));
+    bs.Write(health);
+    bs.Write(armour);
+    bs.Write((uint8_t)0);  // weapon / additional key
+    bs.Write((uint8_t)0);  // special action
+    bs.Write(velocity[0]);
+    bs.Write(velocity[1]);
+    bs.Write(velocity[2]);
+    bs.Write(0.0f);
+    bs.Write(0.0f);
+    bs.Write(0.0f);
+    bs.Write((uint16_t)0);  // surfing id
+    bs.Write((uint16_t)0);  // animation id
+    bs.Write((uint16_t)0);  // animation flags
+    bool sent = rak_->Send(&bs, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
     return sent;
 }
 
@@ -486,7 +670,7 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
     bs.ReadCompressed(flag);  // show nametags
     bs.Read(u32);             // player marker mode
     bs.Read(u8);
-    worldTime_ = u8;
+    worldHour_ = u8;
     bs.Read(u8);
     weather_ = u8;
     bs.Read(gravity);         // gravity
@@ -502,9 +686,14 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
 
     playerId_ = playerId;
     initCount_++;
+    ResetWorldState();
+    classCount_ = (int)spawnInfoCount;
+    if (classCount_ > 256)
+        classCount_ = 256;
+    worldHour_ = worldHour_;
     state_ = SAMP_STATE_INITIALIZED;
     Log("RPC_PlayerInit (139): playerId=%u server='%s' time=%u weather=%u gravity=%.4f nametagDraw=%.1f chatRadius=%.1f spawnInfos=%u",
-        (unsigned)playerId, serverName_, (unsigned)worldTime_, (unsigned)weather_, gravity, nametagDrawDistance,
+        (unsigned)playerId, serverName_, (unsigned)worldHour_, (unsigned)weather_, gravity, nametagDrawDistance,
         chatRadius, (unsigned)spawnInfoCount);
 }
 
@@ -545,4 +734,667 @@ void SampClient::HandleConnectionRejected(RPCParameters* params)
     snprintf(message, sizeof(message), "connection rejected (reason %u)", (unsigned)reason);
     Log("RPC_ConnectionRejected (130): reason=%u", (unsigned)reason);
     Fail(message);
+}
+
+// ---- Class selection, spawn and RPC handlers ----
+
+void SampClient::OnRpcRequestClass(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleRequestClass(params);
+}
+void SampClient::OnRpcRequestSpawn(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleRequestSpawn(params);
+}
+void SampClient::OnRpcSetSpawnInfo(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetSpawnInfo(params);
+}
+void SampClient::OnRpcSetPlayerPos(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerPos(params);
+}
+void SampClient::OnRpcSetPlayerFacingAngle(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerFacingAngle(params);
+}
+void SampClient::OnRpcSetPlayerHealth(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerHealth(params);
+}
+void SampClient::OnRpcSetPlayerArmour(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerArmour(params);
+}
+void SampClient::OnRpcSetPlayerSkin(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerSkin(params);
+}
+void SampClient::OnRpcSetPlayerInterior(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerInterior(params);
+}
+void SampClient::OnRpcSetCameraPos(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetCameraPos(params);
+}
+void SampClient::OnRpcSetCameraLookAt(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetCameraLookAt(params);
+}
+void SampClient::OnRpcSetCameraBehind(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetCameraBehind(params);
+}
+void SampClient::OnRpcWorldTime(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleWorldTime(params);
+}
+void SampClient::OnRpcSetPlayerTime(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerTime(params);
+}
+void SampClient::OnRpcWeather(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleWeather(params);
+}
+void SampClient::OnRpcGameText(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleGameText(params);
+}
+void SampClient::OnRpcPutPlayerInVehicle(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandlePutPlayerInVehicle(params);
+}
+void SampClient::OnRpcRemovePlayerFromVehicle(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleRemovePlayerFromVehicle(params);
+}
+void SampClient::OnRpcToggleSpectating(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleToggleSpectating(params);
+}
+void SampClient::OnRpcForceClassSelection(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleForceClassSelection(params);
+}
+void SampClient::OnRpcPlayerStreamIn(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandlePlayerStreamIn(params);
+}
+void SampClient::OnRpcPlayerStreamOut(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandlePlayerStreamOut(params);
+}
+void SampClient::OnRpcVehicleStreamIn(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleVehicleStreamIn(params);
+}
+void SampClient::OnRpcVehicleStreamOut(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleVehicleStreamOut(params);
+}
+void SampClient::OnRpcShowActor(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleShowActor(params);
+}
+void SampClient::OnRpcHideActor(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleHideActor(params);
+}
+void SampClient::OnRpcActorFacing(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleActorFacing(params);
+}
+void SampClient::OnRpcActorPos(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleActorPos(params);
+}
+void SampClient::OnRpcActorHealth(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleActorHealth(params);
+}
+void SampClient::OnRpcSetPlayerColor(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerColor(params);
+}
+
+void SampClient::HandleRequestClass(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t selectable = 0, team = 0, unk = 0;
+    uint32_t skin = 0, weapons[3] = {0, 0, 0}, ammos[3] = {0, 0, 0};
+    float pos[3] = {0, 0, 0}, angle = 0.0f;
+    if (!bs.Read(selectable) || !bs.Read(team) || !bs.Read(skin) || !bs.Read(unk) || !bs.Read(pos[0]) ||
+        !bs.Read(pos[1]) || !bs.Read(pos[2]) || !bs.Read(angle))
+    {
+        Log("RPC_PlayerRequestClassResponse (128): short packet");
+        return;
+    }
+    for (int i = 0; i < 3; ++i)
+        bs.Read(weapons[i]);
+    for (int i = 0; i < 3; ++i)
+        bs.Read(ammos[i]);
+
+    spawnInfo_.selectable = selectable;
+    spawnInfo_.team = team;
+    spawnInfo_.skin = (int)skin;
+    spawnInfo_.pos[0] = pos[0];
+    spawnInfo_.pos[1] = pos[1];
+    spawnInfo_.pos[2] = pos[2];
+    spawnInfo_.rotation = angle;
+    for (int i = 0; i < 3; ++i)
+    {
+        spawnInfo_.weapons[i] = (int)weapons[i];
+        spawnInfo_.ammo[i] = (int)ammos[i];
+    }
+    hasSpawnInfo_ = true;
+    if (selectedClass_ >= 0 && selectedClass_ + 1 > classCount_)
+        classCount_ = selectedClass_ + 1;
+    localSkin_ = (int)skin;
+    for (int i = 0; i < 3; ++i)
+        localPos_[i] = pos[i];
+    localAngle_ = angle;
+    skinSerial_++;
+    teleportSerial_++;
+    Log("RPC_PlayerRequestClassResponse (128): class=%d selectable=%u team=%u skin=%u pos=%.2f,%.2f,%.2f angle=%.1f weapons=%u,%u,%u",
+        selectedClass_, (unsigned)selectable, (unsigned)team, (unsigned)skin, pos[0], pos[1], pos[2], angle,
+        (unsigned)weapons[0], (unsigned)weapons[1], (unsigned)weapons[2]);
+    PushChat(-1, "* Class selected. Press Spawn to play.");
+}
+
+void SampClient::HandleSetSpawnInfo(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t team = 0, unk = 0;
+    uint32_t skin = 0, weapons[3] = {0, 0, 0}, ammos[3] = {0, 0, 0};
+    float pos[3] = {0, 0, 0}, angle = 0.0f;
+    if (!bs.Read(team) || !bs.Read(skin) || !bs.Read(unk) || !bs.Read(pos[0]) || !bs.Read(pos[1]) ||
+        !bs.Read(pos[2]) || !bs.Read(angle))
+        return;
+    for (int i = 0; i < 3; ++i)
+        bs.Read(weapons[i]);
+    for (int i = 0; i < 3; ++i)
+        bs.Read(ammos[i]);
+
+    spawnInfo_.selectable = 1;
+    spawnInfo_.team = team;
+    spawnInfo_.skin = (int)skin;
+    spawnInfo_.pos[0] = pos[0];
+    spawnInfo_.pos[1] = pos[1];
+    spawnInfo_.pos[2] = pos[2];
+    spawnInfo_.rotation = angle;
+    for (int i = 0; i < 3; ++i)
+    {
+        spawnInfo_.weapons[i] = (int)weapons[i];
+        spawnInfo_.ammo[i] = (int)ammos[i];
+    }
+    hasSpawnInfo_ = true;
+    for (int i = 0; i < 3; ++i)
+        localPos_[i] = pos[i];
+    localAngle_ = angle;
+    localSkin_ = (int)skin;
+    skinSerial_++;
+    teleportSerial_++;
+    Log("RPC_SetSpawnInfo (68): team=%u skin=%u pos=%.2f,%.2f,%.2f angle=%.1f", (unsigned)team, (unsigned)skin,
+        pos[0], pos[1], pos[2], angle);
+}
+
+void SampClient::HandleRequestSpawn(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint32_t allow = 0;
+    bs.Read(allow);
+    Log("RPC_PlayerRequestSpawnResponse (129): allow=%u", (unsigned)allow);
+    if (allow == 0)
+    {
+        spawnRequested_ = false;
+        PushChat(-1, "* The server did not allow the spawn yet. Select a class first.");
+        return;
+    }
+
+    BitStream out;
+    bool sent = rak_->RPC((RPCID)SAMP_RPC_Spawn, &out, HIGH_PRIORITY, RELIABLE, 0, false, UNASSIGNED_NETWORK_ID,
+                          NULL);
+    Log("sent RPC_Spawn (52) -> %s", sent ? "queued" : "FAILED");
+
+    spawned_ = true;
+    spawnRequested_ = false;
+    if (hasSpawnInfo_)
+    {
+        localSkin_ = spawnInfo_.skin;
+        for (int i = 0; i < 3; ++i)
+            localPos_[i] = spawnInfo_.pos[i];
+        localAngle_ = spawnInfo_.rotation;
+    }
+    localHealth_ = 100.0f;
+    localArmour_ = 0.0f;
+    localInterior_ = 0;
+    skinSerial_++;
+    teleportSerial_++;
+    cameraMode_ = 2;
+    cameraSerial_++;
+    spawnSerial_++;
+}
+
+void SampClient::HandleSetPlayerPos(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    float pos[3];
+    if (!bs.Read(pos[0]) || !bs.Read(pos[1]) || !bs.Read(pos[2]))
+        return;
+    for (int i = 0; i < 3; ++i)
+        localPos_[i] = pos[i];
+    if (spawned_)
+        teleportSerial_++;
+    Log("RPC_SetPlayerPos: %.2f,%.2f,%.2f", pos[0], pos[1], pos[2]);
+}
+
+void SampClient::HandleSetPlayerFacingAngle(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    float angle = 0.0f;
+    if (!bs.Read(angle))
+        return;
+    localAngle_ = angle;
+    if (spawned_)
+        teleportSerial_++;
+}
+
+void SampClient::HandleSetPlayerHealth(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    float health = 0.0f;
+    if (!bs.Read(health))
+        return;
+    localHealth_ = health;
+    if (spawned_)
+        teleportSerial_++;
+    Log("RPC_SetPlayerHealth: %.1f", health);
+}
+
+void SampClient::HandleSetPlayerArmour(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    float armour = 0.0f;
+    if (!bs.Read(armour))
+        return;
+    localArmour_ = armour;
+    if (spawned_)
+        teleportSerial_++;
+}
+
+void SampClient::HandleSetPlayerSkin(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint32_t id = 0, skin = 0;
+    if (!bs.Read(id) || !bs.Read(skin))
+        return;
+    localSkin_ = (int)skin;
+    skinSerial_++;
+    Log("RPC_SetPlayerSkin: player=%u skin=%u", (unsigned)id, (unsigned)skin);
+}
+
+void SampClient::HandleSetPlayerInterior(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t interior = 0;
+    if (!bs.Read(interior))
+        return;
+    localInterior_ = interior;
+    interiorSerial_++;
+}
+
+void SampClient::HandleSetCameraPos(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    float pos[3];
+    if (!bs.Read(pos[0]) || !bs.Read(pos[1]) || !bs.Read(pos[2]))
+        return;
+    for (int i = 0; i < 3; ++i)
+        cameraPos_[i] = pos[i];
+    cameraMode_ = 1;
+    cameraSerial_++;
+    Log("RPC_SetCameraPos: %.2f,%.2f,%.2f", pos[0], pos[1], pos[2]);
+}
+
+void SampClient::HandleSetCameraLookAt(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    float pos[3];
+    uint8_t cut = 0;
+    if (!bs.Read(pos[0]) || !bs.Read(pos[1]) || !bs.Read(pos[2]) || !bs.Read(cut))
+        return;
+    for (int i = 0; i < 3; ++i)
+        cameraLookAt_[i] = pos[i];
+    cameraCut_ = cut;
+    cameraMode_ = 1;
+    cameraSerial_++;
+    Log("RPC_SetCameraLookAt: %.2f,%.2f,%.2f cut=%u", pos[0], pos[1], pos[2], (unsigned)cut);
+}
+
+void SampClient::HandleSetCameraBehind(RPCParameters* params)
+{
+    (void)params;
+    cameraMode_ = 2;
+    cameraSerial_++;
+    Log("RPC_SetCameraBehindPlayer (162)");
+}
+
+void SampClient::HandleWorldTime(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t hour = 0;
+    if (!bs.Read(hour))
+        return;
+    worldHour_ = hour;
+    timeSerial_++;
+    Log("RPC_WorldTime (94): hour=%u", (unsigned)hour);
+}
+
+void SampClient::HandleSetPlayerTime(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t hour = 0, minute = 0;
+    if (!bs.Read(hour) || !bs.Read(minute))
+        return;
+    worldHour_ = hour;
+    worldMinute_ = minute;
+    timeSerial_++;
+    Log("RPC_SetPlayerTime (29): %02u:%02u", (unsigned)hour, (unsigned)minute);
+}
+
+void SampClient::HandleWeather(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t weather = 0;
+    if (!bs.Read(weather))
+        return;
+    weather_ = weather;
+    weatherSerial_++;
+    Log("RPC_SetPlayerWeather (152): weather=%u", (unsigned)weather);
+}
+
+void SampClient::HandleGameText(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint32_t style = 0, time = 0;
+    char text[512];
+    text[0] = 0;
+    if (!bs.Read(style) || !bs.Read(time) || !ReadDynStr32(bs, text, sizeof(text)))
+        return;
+    Log("RPC_DisplayGameText (73): style=%u time=%u text='%s'", (unsigned)style, (unsigned)time, text);
+    PushChat(-1, text);
+}
+
+void SampClient::HandlePutPlayerInVehicle(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t vehicle = 0;
+    uint8_t seat = 0;
+    if (!bs.Read(vehicle) || !bs.Read(seat))
+        return;
+    vehicleId_ = vehicle;
+    vehicleSeat_ = seat;
+    Log("RPC_PutPlayerInVehicle (70): vehicle=%u seat=%u", (unsigned)vehicle, (unsigned)seat);
+}
+
+void SampClient::HandleRemovePlayerFromVehicle(RPCParameters* params)
+{
+    (void)params;
+    vehicleId_ = -1;
+    vehicleSeat_ = -1;
+    Log("RPC_RemovePlayerFromVehicle (71)");
+}
+
+void SampClient::HandleToggleSpectating(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint32_t enable = 0;
+    if (!bs.Read(enable))
+        return;
+    spectating_ = enable != 0;
+    Log("RPC_TogglePlayerSpectating (124): enable=%u", (unsigned)enable);
+}
+
+void SampClient::HandleForceClassSelection(RPCParameters* params)
+{
+    (void)params;
+    spawned_ = false;
+    spawnRequested_ = false;
+    cameraMode_ = 0;
+    cameraSerial_++;
+    Log("RPC_ForceClassSelection (74)");
+}
+
+void SampClient::HandlePlayerStreamIn(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    uint8_t team = 0;
+    uint32_t skin = 0;
+    float pos[3], angle = 0.0f;
+    uint32_t colour = 0;
+    uint8_t fighting = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS || !bs.Read(team) || !bs.Read(skin) || !bs.Read(pos[0]) ||
+        !bs.Read(pos[1]) || !bs.Read(pos[2]) || !bs.Read(angle) || !bs.Read(colour) || !bs.Read(fighting))
+        return;
+    SampRemotePlayer& p = remotePlayers_[id];
+    p.active = true;
+    p.id = id;
+    p.skin = (int)skin;
+    p.pos[0] = pos[0];
+    p.pos[1] = pos[1];
+    p.pos[2] = pos[2];
+    p.angle = angle;
+    p.colour = colour;
+    remotePlayerEpoch_++;
+    Log("RPC_PlayerStreamIn (32): id=%u team=%u skin=%u pos=%.1f,%.1f,%.1f", (unsigned)id, (unsigned)team,
+        (unsigned)skin, pos[0], pos[1], pos[2]);
+}
+
+void SampClient::HandlePlayerStreamOut(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS)
+        return;
+    remotePlayers_[id].active = false;
+    remotePlayerEpoch_++;
+    Log("RPC_PlayerStreamOut (163): id=%u", (unsigned)id);
+}
+
+void SampClient::HandleVehicleStreamIn(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    uint32_t model = 0;
+    float pos[3], angle = 0.0f, health = 0.0f;
+    uint8_t colour1 = 0, colour2 = 0, interior = 0, light = 0, tyre = 0, siren = 0, paintjob = 0;
+    uint32_t door = 0, panel = 0, body1 = 0, body2 = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_VEHICLES || !bs.Read(model) || !bs.Read(pos[0]) || !bs.Read(pos[1]) ||
+        !bs.Read(pos[2]) || !bs.Read(angle) || !bs.Read(colour1) || !bs.Read(colour2) || !bs.Read(health) ||
+        !bs.Read(interior) || !bs.Read(door) || !bs.Read(panel) || !bs.Read(light) || !bs.Read(tyre) ||
+        !bs.Read(siren))
+        return;
+    uint8_t mods[SAMP_VEHICLE_MOD_MAX];
+    for (int i = 0; i < SAMP_VEHICLE_MOD_MAX; ++i)
+        bs.Read(mods[i]);
+    bs.Read(paintjob);
+    bs.Read(body1);
+    bs.Read(body2);
+
+    SampRemoteVehicle& v = remoteVehicles_[id];
+    v.active = true;
+    v.id = id;
+    v.model = (int)model;
+    v.pos[0] = pos[0];
+    v.pos[1] = pos[1];
+    v.pos[2] = pos[2];
+    v.angle = angle;
+    v.colour1 = colour1;
+    v.colour2 = colour2;
+    v.health = health;
+    v.interior = interior;
+    remoteVehicleEpoch_++;
+    Log("RPC_VehicleStreamIn (164): id=%u model=%u pos=%.1f,%.1f,%.1f angle=%.1f colours=%u,%u health=%.0f",
+        (unsigned)id, (unsigned)model, pos[0], pos[1], pos[2], angle, (unsigned)colour1, (unsigned)colour2, health);
+}
+
+void SampClient::HandleVehicleStreamOut(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_VEHICLES)
+        return;
+    remoteVehicles_[id].active = false;
+    remoteVehicleEpoch_++;
+    Log("RPC_VehicleStreamOut (165): id=%u", (unsigned)id);
+}
+
+void SampClient::HandleShowActor(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    uint32_t skin = 0;
+    float pos[3], angle = 0.0f, health = 0.0f;
+    uint8_t invulnerable = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_ACTORS || !bs.Read(skin) || !bs.Read(pos[0]) || !bs.Read(pos[1]) ||
+        !bs.Read(pos[2]) || !bs.Read(angle) || !bs.Read(health) || !bs.Read(invulnerable))
+        return;
+    SampRemoteActor& a = remoteActors_[id];
+    a.active = true;
+    a.id = id;
+    a.skin = (int)skin;
+    a.pos[0] = pos[0];
+    a.pos[1] = pos[1];
+    a.pos[2] = pos[2];
+    a.angle = angle;
+    a.health = health;
+    a.invulnerable = invulnerable;
+    remoteActorEpoch_++;
+    Log("RPC_ShowActor (171): id=%u skin=%u pos=%.1f,%.1f,%.1f angle=%.1f health=%.0f invuln=%u", (unsigned)id,
+        (unsigned)skin, pos[0], pos[1], pos[2], angle, health, (unsigned)invulnerable);
+}
+
+void SampClient::HandleHideActor(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_ACTORS)
+        return;
+    remoteActors_[id].active = false;
+    remoteActorEpoch_++;
+    Log("RPC_HideActor (172): id=%u", (unsigned)id);
+}
+
+void SampClient::HandleActorFacing(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    float angle = 0.0f;
+    if (!bs.Read(id) || id >= SAMP_MAX_ACTORS || !bs.Read(angle))
+        return;
+    remoteActors_[id].angle = angle;
+}
+
+void SampClient::HandleActorPos(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    float pos[3];
+    if (!bs.Read(id) || id >= SAMP_MAX_ACTORS || !bs.Read(pos[0]) || !bs.Read(pos[1]) || !bs.Read(pos[2]))
+        return;
+    for (int i = 0; i < 3; ++i)
+        remoteActors_[id].pos[i] = pos[i];
+}
+
+void SampClient::HandleActorHealth(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    float health = 0.0f;
+    if (!bs.Read(id) || id >= SAMP_MAX_ACTORS || !bs.Read(health))
+        return;
+    remoteActors_[id].health = health;
+}
+
+void SampClient::HandleSetPlayerColor(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    uint32_t colour = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS || !bs.Read(colour))
+        return;
+    remotePlayers_[id].colour = colour;
+    remotePlayerEpoch_++;
+}
+
+void SampClient::HandleFootSyncPacket(BitStream& bs)
+{
+    uint16_t id = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS || id == (uint16_t)playerId_)
+        return;
+    uint16_t leftRight = 0, upDown = 0, keys = 0;
+    bool has = false;
+    if (!bs.Read(has))
+        return;
+    if (has)
+        bs.Read(leftRight);
+    if (!bs.Read(has))
+        return;
+    if (has)
+        bs.Read(upDown);
+    if (!bs.Read(keys))
+        return;
+    float pos[3];
+    if (!bs.Read(pos[0]) || !bs.Read(pos[1]) || !bs.Read(pos[2]))
+        return;
+    float qw = 1.0f, qx = 0.0f, qy = 0.0f, qz = 0.0f;
+    if (!bs.ReadNormQuat(qw, qx, qy, qz))
+        return;
+    uint8_t health = 0, armour = 0, weapon = 0, special = 0;
+    if (!bs.Read(health) || !bs.Read(armour) || !bs.Read(weapon) || !bs.Read(special))
+        return;
+    float magnitude = 0.0f;
+    if (bs.Read(magnitude) && magnitude > 0.00001f)
+    {
+        float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+        bs.ReadCompressed(cx);
+        bs.ReadCompressed(cy);
+        bs.ReadCompressed(cz);
+    }
+    bool sendSurfing = false;
+    if (bs.Read(sendSurfing) && sendSurfing)
+    {
+        uint16_t surfId = 0;
+        float off[3];
+        bs.Read(surfId);
+        bs.Read(off[0]);
+        bs.Read(off[1]);
+        bs.Read(off[2]);
+    }
+    bool hasAnim = false;
+    if (bs.Read(hasAnim) && hasAnim)
+    {
+        uint16_t animId = 0, animFlags = 0;
+        bs.Read(animId);
+        bs.Read(animFlags);
+    }
+
+    SampRemotePlayer& p = remotePlayers_[id];
+    if (!p.active)
+    {
+        p.active = true;
+        p.id = id;
+        p.skin = 0;
+        p.colour = 0xFFFFFFFFu;
+    }
+    p.pos[0] = pos[0];
+    p.pos[1] = pos[1];
+    p.pos[2] = pos[2];
+    const float heading =
+        -(float)(atan2(qx * qy + qz * qw, 0.5f - qx * qx - qz * qz) * 57.29577951308232);
+    p.angle = heading;
+    remotePlayerEpoch_++;
 }

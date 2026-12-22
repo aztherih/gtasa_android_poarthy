@@ -188,9 +188,11 @@ void PortSampGetStatus(char* out, int outSize)
         snprintf(out, (size_t)outSize, "SA-MP: joined, waiting for the server");
         break;
     case SAMP_STATE_INITIALIZED:
-        snprintf(out, (size_t)outSize, "SA-MP: connected (id %d, '%s', time %d, weather %d, ping %d ms)",
+        snprintf(out, (size_t)outSize,
+                 "SA-MP: connected (id %d, '%s', time %d, weather %d, ping %d ms) classes=%d class=%d spawn=%d",
                  g_client.GetPlayerId(), g_client.GetServerName(), g_client.GetWorldTime(), g_client.GetWeather(),
-                 g_client.GetPing());
+                 g_client.GetPing(), g_client.GetClassCount(), g_client.GetSelectedClass(),
+                 g_client.IsSpawned() ? 1 : 0);
         break;
     case SAMP_STATE_REJECTED:
     default:
@@ -237,6 +239,223 @@ int PortSampPopLog(char* out, int outSize)
     g_logCount--;
     pthread_mutex_unlock(&g_logMutex);
     return 1;
+}
+
+int PortSampGetPhase(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    SampState state = g_client.GetState();
+    int result;
+    if (state == SAMP_STATE_INITIALIZED)
+        result = g_client.IsSpawned() ? 3 : 2;
+    else if (state == SAMP_STATE_DISCONNECTED || state == SAMP_STATE_REJECTED)
+        result = 0;
+    else
+        result = 1;
+    pthread_mutex_unlock(&g_mutex);
+    return result;
+}
+
+int PortSampGetClassCount(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int result = g_client.GetClassCount();
+    pthread_mutex_unlock(&g_mutex);
+    return result;
+}
+
+int PortSampGetSelectedClass(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int result = g_client.GetSelectedClass();
+    pthread_mutex_unlock(&g_mutex);
+    return result;
+}
+
+int PortSampHasSpawnInfo(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int result = g_client.HasSpawnInfo() ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return result;
+}
+
+int PortSampIsSpawned(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int result = g_client.IsSpawned() ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return result;
+}
+
+int PortSampIsConnected(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int result = g_client.GetState() >= SAMP_STATE_INITIALIZED && g_client.GetState() < SAMP_STATE_REJECTED ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return result;
+}
+
+int PortSampRequestClass(int classId)
+{
+    pthread_mutex_lock(&g_mutex);
+    BridgeLog("request class %d", classId);
+    int ok = g_client.RequestClass(classId) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampRequestSpawn(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    BridgeLog("request spawn");
+    int ok = g_client.RequestSpawn() ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+void PortSampGetGameUpdate(SampGameUpdate* out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&g_mutex);
+    out->connected = g_client.GetState() == SAMP_STATE_INITIALIZED ? 1 : 0;
+    out->spawned = g_client.IsSpawned() ? 1 : 0;
+    out->spectating = g_client.IsSpectating() ? 1 : 0;
+    out->hasSpawnInfo = g_client.HasSpawnInfo() ? 1 : 0;
+    if (out->hasSpawnInfo)
+    {
+        const SampSpawnInfo& info = g_client.GetSpawnInfo();
+        out->spawnPos[0] = info.pos[0];
+        out->spawnPos[1] = info.pos[1];
+        out->spawnPos[2] = info.pos[2];
+        out->spawnAngle = info.rotation;
+    }
+    out->playerId = g_client.GetPlayerId();
+    out->skin = g_client.GetSkin();
+    out->health = g_client.GetLocalHealth();
+    out->armour = g_client.GetLocalArmour();
+    out->interior = g_client.GetInterior();
+    out->vehicleId = g_client.GetVehicleId();
+    g_client.GetLocalPos(out->pos);
+    out->angle = g_client.GetLocalAngle();
+    out->spawnSerial = g_client.GetSpawnSerial();
+    out->teleportSerial = g_client.GetTeleportSerial();
+    out->skinSerial = g_client.GetSkinSerial();
+    out->cameraSerial = g_client.GetCameraSerial();
+    out->cameraMode = g_client.GetCameraMode();
+    g_client.GetCameraPos(out->cameraPos);
+    g_client.GetCameraLookAt(out->cameraLookAt);
+    out->cameraCut = g_client.GetCameraCut();
+    out->hour = g_client.GetWorldTime();
+    out->minute = g_client.GetWorldMinute();
+    out->timeSerial = g_client.GetTimeSerial();
+    out->weather = g_client.GetWeather();
+    out->weatherSerial = g_client.GetWeatherSerial();
+    out->interiorSerial = g_client.GetInteriorSerial();
+    out->remotePlayerEpoch = g_client.GetRemotePlayerEpoch();
+    out->remoteVehicleEpoch = g_client.GetRemoteVehicleEpoch();
+    out->remoteActorEpoch = g_client.GetRemoteActorEpoch();
+    pthread_mutex_unlock(&g_mutex);
+}
+
+int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
+                           int keys)
+{
+    if (pos == NULL || velocity == NULL)
+        return 0;
+    if (health < 0)
+        health = 0;
+    if (health > 255)
+        health = 255;
+    if (armour < 0)
+        armour = 0;
+    if (armour > 255)
+        armour = 255;
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendOnFootSync(pos, heading, (unsigned char)health, (unsigned char)armour, velocity,
+                                     (unsigned short)keys)
+                 ? 1
+                 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampGetRemotePlayerCount(void)
+{
+    return SAMP_MAX_PLAYERS;
+}
+
+int PortSampGetRemoteVehicleCount(void)
+{
+    return SAMP_MAX_VEHICLES;
+}
+
+int PortSampGetRemoteActorCount(void)
+{
+    return SAMP_MAX_ACTORS;
+}
+
+int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
+{
+    if (out == NULL || index < 0 || index >= SAMP_MAX_PLAYERS)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampRemotePlayer& p = g_client.GetRemotePlayers()[index];
+    out->active = p.active ? 1 : 0;
+    out->id = p.id;
+    out->skin = p.skin;
+    out->pos[0] = p.pos[0];
+    out->pos[1] = p.pos[1];
+    out->pos[2] = p.pos[2];
+    out->angle = p.angle;
+    out->colour = p.colour;
+    int active = out->active;
+    pthread_mutex_unlock(&g_mutex);
+    return active;
+}
+
+int PortSampGetRemoteVehicle(int index, SampRemoteVehicleInfo* out)
+{
+    if (out == NULL || index < 0 || index >= SAMP_MAX_VEHICLES)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampRemoteVehicle& v = g_client.GetRemoteVehicles()[index];
+    out->active = v.active ? 1 : 0;
+    out->id = v.id;
+    out->model = v.model;
+    out->pos[0] = v.pos[0];
+    out->pos[1] = v.pos[1];
+    out->pos[2] = v.pos[2];
+    out->angle = v.angle;
+    out->colour1 = v.colour1;
+    out->colour2 = v.colour2;
+    out->health = v.health;
+    out->interior = v.interior;
+    int active = out->active;
+    pthread_mutex_unlock(&g_mutex);
+    return active;
+}
+
+int PortSampGetRemoteActor(int index, SampRemoteActorInfo* out)
+{
+    if (out == NULL || index < 0 || index >= SAMP_MAX_ACTORS)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampRemoteActor& a = g_client.GetRemoteActors()[index];
+    out->active = a.active ? 1 : 0;
+    out->id = a.id;
+    out->skin = a.skin;
+    out->pos[0] = a.pos[0];
+    out->pos[1] = a.pos[1];
+    out->pos[2] = a.pos[2];
+    out->angle = a.angle;
+    out->health = a.health;
+    out->invulnerable = a.invulnerable;
+    int active = out->active;
+    pthread_mutex_unlock(&g_mutex);
+    return active;
 }
 
 }  // extern "C"
