@@ -334,6 +334,8 @@ public OnPlayerSpawn(playerid)
 
     SetPlayerPos(playerid, gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
     SetPlayerFacingAngle(playerid, gSpawnPos[mode][3]);
+    SetPlayerHealth(playerid, 100.0);
+    SetPlayerArmour(playerid, 0.0);
     SetCameraBehindPlayer(playerid);
     ResetPlayerWeapons(playerid);
     GivePlayerWeapon(playerid, WEAPON_FIST, 0);
@@ -369,7 +371,35 @@ public OnPlayerSpawn(playerid)
 
 public OnPlayerDeath(playerid, killerid, WEAPON:reason)
 {
-    printf(LOG_TAG "OnPlayerDeath: player=%d killer=%d weapon=%d", playerid, killerid, _:reason);
+    new Float:x, Float:y, Float:z;
+    GetPlayerPos(playerid, x, y, z);
+    printf(LOG_TAG "OnPlayerDeath: player=%d killer=%d weapon=%d pos=%.2f,%.2f,%.2f respawn_in=4s (server owns respawn, gamemode never sets a wanted level)",
+        playerid, killerid, _:reason, x, y, z);
+    SetTimerEx("RespawnPlayer", 4000, false, "i", playerid);
+    return 1;
+}
+
+public OnPlayerTakeDamage(playerid, issuerid, Float:amount, WEAPON:weaponid, bodypart)
+{
+    printf(LOG_TAG "OnPlayerTakeDamage: player=%d issuer=%d amount=%.1f weapon=%d bodypart=%d",
+        playerid, issuerid, amount, _:weaponid, bodypart);
+    return 1;
+}
+
+forward RespawnPlayer(playerid);
+public RespawnPlayer(playerid)
+{
+    if (!IsPlayerConnected(playerid))
+        return 0;
+    new mode = gPlayerMode[playerid];
+    if (mode < 0 || mode >= MODE_COUNT)
+        mode = 0;
+    printf(LOG_TAG "RespawnPlayer: player=%d mode=%d (%s) pos=%.2f,%.2f,%.2f", playerid, mode, gModeNames[mode],
+        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
+    SetSpawnInfo(playerid, 0, 0,
+        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2], gSpawnPos[mode][3],
+        WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
+    SpawnPlayer(playerid);
     return 1;
 }
 

@@ -781,13 +781,21 @@ void CGame::Process()
         if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
         {
             PORT_TRACE_STAGE("CGame::Process/gamelogic");
-            CGameLogic::Update();
-            CGangWars::Update();
-#if defined(GTA_PORT)
-            // after the scripts and the game logic: the mission retry's teleport
-            // and the failure dialog
-            PortMissionTick();
+#ifdef __ANDROID__
+            // SA-MP: the server owns wanted and respawn. Single-player CGameLogic
+            // would set 4 stars in the locked city area and respawn the ped at a
+            // hospital after death.
+            if (!PortSampOnlyMode())
 #endif
+            {
+                CGameLogic::Update();
+                CGangWars::Update();
+#if defined(GTA_PORT)
+                // after the scripts and the game logic: the mission retry's teleport
+                // and the failure dialog
+                PortMissionTick();
+#endif
+            }
         }
 
         PORT_TRACE_STAGE("CGame::Process/conversations");

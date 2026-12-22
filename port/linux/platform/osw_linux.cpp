@@ -93,6 +93,7 @@ extern "C" void PortSampProcess(void);
 #include "Task/TaskBasic.h"
 #include "Task/TaskPlayer.h"
 #include "Control/carctrl.h"
+#include "Clothes/clothes.h"
 
 // ---- SA-MP-only mode ----
 // The app boots straight into SA-MP: no start-up movies, no frontend menu and no
@@ -268,19 +269,30 @@ static void SampApplySkin(CPlayerPed *ped, int skin)
     if (skin < 0)
         skin = 0;
     int32 model = (int32)skin;
+    char line[192];
     if (model == 0)
     {
         CStreaming::RequestSpecialModel(0, "player",
                                         STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+        CStreaming::LoadAllRequestedModels(true);
+        if (!CStreaming::HasModelLoaded(0))
+        {
+            SampLog("skin model 0 (CJ) did not load");
+            return;
+        }
+        // Model 0 is the CJ player skeleton. Its visible skinned model is built
+        // from player.img clothes by CClothes. The single-player script runs
+        // COMMAND_BUILD_PLAYER_MODEL after creating the ped; do the same here.
+        CClothes::RebuildPlayer(ped, false);
+        snprintf(line, sizeof(line), "skin 0: rebuilt CJ clothes model (model=%d rw=%p)", (int)ped->m_nModelIndex,
+                 (void *)ped->GetRwObject());
+        SampLog(line);
+        return;
     }
-    else
-    {
-        CStreaming::RequestModel(model, STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
-    }
+    CStreaming::RequestModel(model, STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
     CStreaming::LoadAllRequestedModels(true);
     if (!CStreaming::HasModelLoaded(model))
     {
-        char line[96];
         snprintf(line, sizeof(line), "skin model %d did not load", (int)model);
         SampLog(line);
         return;
@@ -290,6 +302,9 @@ static void SampApplySkin(CPlayerPed *ped, int skin)
     ped->m_nModelIndex = -1;
     ped->SetModelIndex(model);
     ped->m_motionAnimGroup = (AssocGroupId)animGroup;
+    snprintf(line, sizeof(line), "skin %d applied (model=%d rw=%p)", (int)model, (int)ped->m_nModelIndex,
+             (void *)ped->GetRwObject());
+    SampLog(line);
 }
 
 static CPlayerPed *SampCreateLocalPed(int skin)
@@ -525,8 +540,18 @@ static void PortSampTick(void)
     static unsigned int lastSpawn = 0;
     static unsigned long long lastSync = 0;
     static int loggedPhase = -1;
+    static bool loggedPolicy = false;
+    static int lastWantedLevel = 0;
+    static int lastPedState = -1;
+    static int lastAlive = -1;
+    static unsigned long long lastDiag = 0;
 
     PortTraceStage("SAMP/PortSampTick");
+    if (!loggedPolicy)
+    {
+        loggedPolicy = true;
+        SampLog("policy: single-player wanted/crime/death logic is off; the SA-MP server owns wanted and respawn");
+    }
     SampGameUpdate u;
     PortSampGetGameUpdate(&u);
     int phase = !u.connected ? 0 : (u.spawned ? 3 : (u.hasSpawnInfo ? 2 : 1));
@@ -576,15 +601,34 @@ static void PortSampTick(void)
         {
             if (u.teleportSerial != lastTeleport || (justActivated && u.hasSpawnInfo))
             {
-                ped->SetPosition(CVector(u.pos[0], u.pos[1], u.pos[2]));
-                ped->SetHeading(u.angle);
-                ped->m_nHealth = u.health < 1.0f ? 1.0f : u.health;
-                ped->m_nArmour = u.armour;
+                char line[192];
+                CVector dest(u.pos[0], u.pos[1], u.pos[2]);
+                bool wasDead = ped->m_nHealth <= 0.0f || ped->GetPedState() == PED_DEAD || !ped->IsAlive();
+                if (wasDead)
+                {
+                    SampLog("local ped was dead; reviving it for the server respawn");
+                    ped->m_nHealth = u.health < 1.0f ? 100.0f : u.health;
+                    ped->m_nArmour = u.armour;
+                    ped->SetIsVisible(true);
+                    ped->m_nTimeOfDeath = 0;
+                    ped->SetInitialState(false);
+                    ped->SetPosition(dest);
+                    ped->SetHeading(u.angle * 0.017453292519943295f);
+                    snprintf(line, sizeof(line), "respawn local ped at %.2f,%.2f,%.2f heading %.1f (health %.0f)",
+                             u.pos[0], u.pos[1], u.pos[2], u.angle, ped->m_nHealth);
+                    SampLog(line);
+                }
+                else
+                {
+                    ped->SetPosition(dest);
+                    ped->SetHeading(u.angle * 0.017453292519943295f);
+                    ped->m_nHealth = u.health < 1.0f ? 1.0f : u.health;
+                    ped->m_nArmour = u.armour;
+                    snprintf(line, sizeof(line), "teleport local ped to %.2f,%.2f,%.2f heading %.1f", u.pos[0],
+                             u.pos[1], u.pos[2], u.angle);
+                    SampLog(line);
+                }
                 lastTeleport = u.teleportSerial;
-                char line[128];
-                snprintf(line, sizeof(line), "teleport local ped to %.2f,%.2f,%.2f heading %.1f", u.pos[0], u.pos[1],
-                         u.pos[2], u.angle);
-                SampLog(line);
             }
             if (u.skinSerial != lastSkin)
             {
@@ -604,6 +648,34 @@ static void PortSampTick(void)
                 ped->m_nHealth = 100.0f;
             }
 
+            int wantedLevel = (int)ped->GetWantedLevel();
+            if (wantedLevel != lastWantedLevel)
+            {
+                char line[160];
+                snprintf(line, sizeof(line), "wanted level: %d -> %d (local ped; no server wanted RPC used)",
+                         lastWantedLevel, wantedLevel);
+                SampLog(line);
+                lastWantedLevel = wantedLevel;
+            }
+            int state = (int)ped->GetPedState();
+            if (state != lastPedState)
+            {
+                char line[160];
+                snprintf(line, sizeof(line), "local ped state: %d -> %d (health %.0f, alive %d)", lastPedState, state,
+                         ped->m_nHealth, ped->IsAlive() ? 1 : 0);
+                SampLog(line);
+                lastPedState = state;
+            }
+            int alive = ped->IsAlive() ? 1 : 0;
+            if (alive != lastAlive)
+            {
+                char line[160];
+                snprintf(line, sizeof(line), "local player %s (health %.0f, wanted %d)", alive ? "is alive" : "died",
+                         ped->m_nHealth, wantedLevel);
+                SampLog(line);
+                lastAlive = alive;
+            }
+
             unsigned long long now = SampMillis();
             if (u.spawned && now - lastSync >= 50)
             {
@@ -613,8 +685,19 @@ static void PortSampTick(void)
                 int health = (int)(ped->m_nHealth + 0.5f);
                 int armour = (int)(ped->m_nArmour + 0.5f);
                 const float p[3] = {pos.x, pos.y, pos.z};
-                const float v[3] = {vel.x, vel.y, vel.z};
-                PortSampSendOnFootSync(p, ped->GetHeading(), health, armour, v, 0);
+                PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, 0);
+            }
+            if (now - lastDiag >= 2000)
+            {
+                lastDiag = now;
+                CVector dpos = ped->GetPosition();
+                char line[320];
+                snprintf(line, sizeof(line),
+                         "diag: model=%d rw=%p health=%.0f armour=%.0f pedState=%d alive=%d wanted=%d pos=%.2f,%.2f,%.2f active=%d skin=%d connected=%d spawned=%d",
+                         (int)ped->m_nModelIndex, (void *)ped->GetRwObject(), ped->m_nHealth, ped->m_nArmour, state,
+                         alive, wantedLevel, dpos.x, dpos.y, dpos.z, sampPedActive ? 1 : 0, u.skin, u.connected,
+                         u.spawned);
+                SampLog(line);
             }
         }
     }
@@ -626,6 +709,8 @@ static void PortSampTick(void)
         sampPedActive = false;
         lastTeleport = 0;
         lastSkin = 0;
+        lastPedState = -1;
+        lastAlive = -1;
         SampLog("deactivated local player ped");
     }
 

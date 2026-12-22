@@ -28,6 +28,10 @@ eWantedLevel CWanted::MaximumWantedLevel = WANTED_LEVEL6;
 int32 CWanted::nMaximumWantedLevel = WANTED_POINTS_MAX;
 bool CWanted::bUseNewsHeliInAdditionToPolice;
 
+#ifdef __ANDROID__
+extern "C" int PortSampOnlyMode(void);
+#endif
+
 // The float literals left bare in this file are tuning (forces, speeds, distances, times, scales) and arithmetic, most
 // used once with no meaning beyond it. Android's Wanted.cpp has 16 of their 16 values as literals too, and no name is
 // known for them, so they stay numbers (#4452).
@@ -574,6 +578,10 @@ void CWanted::RemovePursuitCop(CCopPed *pCopPed)
 
 void CWanted::ReportCrimeNow(eCrimeType CrimeType, const CVector &Coors, bool bPoliceDontReallyCare)
 {
+#ifdef __ANDROID__
+    if (PortSampOnlyMode())
+        return;
+#endif
     float Multiplier;
     eWantedLevel OldWantedLevel = m_WantedLevel;
 
@@ -750,12 +758,30 @@ void CWanted::Reset()
 
 void CWanted::RegisterCrime(eCrimeType CrimeType, const CVector &Pos, s_native IDKey, bool bPoliceDontReallyCare)
 {
+#ifdef __ANDROID__
+    if (PortSampOnlyMode())
+    {
+        fprintf(stderr, "wanted: blocked local crime %d (not reported); the SA-MP server owns the wanted level\n",
+                (int)CrimeType);
+        fflush(stderr);
+        return;
+    }
+#endif
     AddCrimeToQ(CrimeType, IDKey, Pos, false, bPoliceDontReallyCare);
 }
 
 void CWanted::RegisterCrime_Immediately(eCrimeType CrimeType, const CVector &Pos, s_native IDKey,
                                         bool bPoliceDontReallyCare)
 {
+#ifdef __ANDROID__
+    if (PortSampOnlyMode())
+    {
+        fprintf(stderr, "wanted: blocked local crime %d; the SA-MP server owns the wanted level\n",
+                (int)CrimeType);
+        fflush(stderr);
+        return;
+    }
+#endif
     if (!AddCrimeToQ(CrimeType, IDKey, Pos, true, bPoliceDontReallyCare))
     {
         ReportCrimeNow(CrimeType, Pos, bPoliceDontReallyCare);
@@ -764,6 +790,15 @@ void CWanted::RegisterCrime_Immediately(eCrimeType CrimeType, const CVector &Pos
 
 void CWanted::SetWantedLevel(Int32 NewLev)
 {
+#ifdef __ANDROID__
+    if (PortSampOnlyMode())
+    {
+        fprintf(stderr, "wanted: blocked SetWantedLevel(%d) from local single-player logic; the SA-MP server owns the wanted level\n",
+                NewLev);
+        fflush(stderr);
+        return;
+    }
+#endif
     if (CCheat::IsCheatActive(CCheat::NOTWANTED_CHEAT))
         return;
 

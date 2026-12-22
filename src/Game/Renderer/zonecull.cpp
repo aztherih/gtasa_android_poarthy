@@ -7,6 +7,10 @@
 // the original's file works out Camera.h and handlingMgr.h's constants at startup (855570-855610, #383)
 #include "../Vehicles/handlingMgr.h"
 
+#ifdef __ANDROID__
+extern "C" int PortSampOnlyMode(void);
+#endif
+
 // Android's definitions, with the two bools first: the precompiled header lays out the last defined first, and the
 // original has them after the counts (c87acc, c87acd)
 bool CCullZones::bMilitaryZonesDisabled;
@@ -281,6 +285,11 @@ void CCullZones::Update()
 
         CurrentFlags_Player = FindAttributesForCoors(TestCoors);
 
+#ifdef __ANDROID__
+        // SA-MP: the server owns the wanted level; a military zone must not set stars.
+        if (PortSampOnlyMode())
+            break;
+#endif
         if (!bMilitaryZonesDisabled && (CurrentFlags_Player & ATTRZONE_MILITARYZONE))
         {
             if (FindPlayerPed()->IsAlive())
