@@ -1193,9 +1193,9 @@ void SampClient::HandlePlayerStreamIn(RPCParameters* params)
     p.pos[0] = pos[0];
     p.pos[1] = pos[1];
     p.pos[2] = pos[2];
-    p.vel[0] = vel[0];
-    p.vel[1] = vel[1];
-    p.vel[2] = vel[2];
+    p.vel[0] = 0.0f;
+    p.vel[1] = 0.0f;
+    p.vel[2] = 0.0f;
     p.angle = angle;
     p.colour = colour;
     remotePlayerEpoch_++;
@@ -1407,6 +1407,9 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     p.pos[0] = pos[0];
     p.pos[1] = pos[1];
     p.pos[2] = pos[2];
+    p.vel[0] = vel[0];
+    p.vel[1] = vel[1];
+    p.vel[2] = vel[2];
     const float heading =
         -(float)(atan2(qx * qy + qz * qw, 0.5f - qx * qx - qz * qz) * 57.29577951308232);
     p.angle = heading;
