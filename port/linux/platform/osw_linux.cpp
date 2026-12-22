@@ -152,17 +152,11 @@ extern "C" void PortSampLoadWorldObjectTypes(void)
 }
 
 // Load the SA-MP object placements and the aggregate SA-MP collision file.
-extern "C" void PortSampLoadWorldScene(void)
+// SAMPCOL.IMG is a VER2 IMG that holds one aggregate file, AllSAMPCOLs.col.
+// It must run before SAMP.IPL: the IPL objects get added to the world at once and
+// need their collision model (the bounding box comes from it).
+static void SampLoadCustomCollision(void)
 {
-    if (!PortSampOnlyMode())
-        return;
-    if (SampFileExists("SAMP\\SAMP.IPL"))
-    {
-        CFileLoader::LoadScene("SAMP\\SAMP.IPL");
-        SampLog("loaded SAMP\\SAMP.IPL");
-    }
-
-    // SAMPCOL.IMG is a VER2 IMG that holds one aggregate file, AllSAMPCOLs.col.
     FILE *file = fopen("SAMP\\SAMPCOL.IMG", "rb");
     if (file == NULL)
     {
@@ -236,6 +230,19 @@ extern "C" void PortSampLoadWorldScene(void)
         SampLog(line);
     }
     free(buffer);
+}
+
+extern "C" void PortSampLoadWorldScene(void)
+{
+    if (!PortSampOnlyMode())
+        return;
+    SampLoadCustomCollision();
+
+    if (SampFileExists("SAMP\\SAMP.IPL"))
+    {
+        CFileLoader::LoadScene("SAMP\\SAMP.IPL");
+        SampLog("loaded SAMP\\SAMP.IPL");
+    }
 }
 
 // Swap the local player's skin (model 0 is the special CJ player model).
