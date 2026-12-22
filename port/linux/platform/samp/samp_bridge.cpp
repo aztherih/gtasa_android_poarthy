@@ -15,6 +15,8 @@
 #include <sys/time.h>
 #include <time.h>
 
+extern "C" void PortTraceEvent(const char *tag, const char *text);
+
 namespace
 {
 
@@ -81,6 +83,7 @@ void BridgeLog(const char* format, ...)
 
     fprintf(stderr, "%s\n", line);
     fflush(stderr);
+    PortTraceEvent("samp", message);
 }
 
 void OnChatLine(void* user, const SampChatLine* line)

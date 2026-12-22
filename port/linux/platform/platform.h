@@ -62,6 +62,11 @@ void PortDescribeAddress(const void *address, char *text, unsigned size);
 // executable mappings to port.log (Android) or stderr and crash.log (desktop). `details` is the already-formatted
 // game/renderer state. Called from CrashHandler on the alternate signal stack.
 void PortCrashReport(int signal, siginfo_t *info, void *context, const char *details);
+// Trace ring flushed by the crash report: PortTraceStage names the game stage the calling thread is about
+// to run (the crash report shows the last one), PortTraceEvent records a notable event (the last 256 are
+// shown with timestamps, thread ids and tags). Safe to call from any thread.
+extern "C" void PortTraceStage(const char *stage);
+extern "C" void PortTraceEvent(const char *tag, const char *text);
 // Takes a snapshot of device, hardware and environment details before a crash; `logPath` is the desktop crash log
 // (NULL or ignored on Android, where port.log is the log).
 extern "C" void PortCrashPrepare(const char *logPath);

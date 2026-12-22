@@ -110,7 +110,22 @@ static void SampLog(const char *message)
 {
     fprintf(stderr, "samp: %s\n", message);
     fflush(stderr);
+    PortTraceEvent("samp", message);
 }
+
+// Last SA-MP state seen by the frame loop, kept for the crash report. The crash
+// handler reads these without locks (the SA-MP bridge lock must not be taken
+// from a signal handler).
+static volatile int sampCrashConnected = 0;
+static volatile int sampCrashSpawned = 0;
+static volatile int sampCrashHasSpawnInfo = 0;
+static volatile int sampCrashSpectating = 0;
+static volatile int sampCrashSkin = 0;
+static volatile int sampCrashPhase = 0;
+static volatile int sampCrashPlayerId = -1;
+static volatile float sampCrashPos[3] = {0.0f, 0.0f, 0.0f};
+static volatile float sampCrashHealth = 0.0f;
+static bool sampPedActive = false;
 
 extern "C" int PortSampOnlyMode(void)
 {
@@ -279,6 +294,9 @@ static void SampApplySkin(CPlayerPed *ped, int skin)
 
 static CPlayerPed *SampCreateLocalPed(int skin)
 {
+    CPlayerPed *ped = CWorld::Players[0].pPed;
+    if (ped != NULL)
+        return ped;
     if (!CStreaming::HasModelLoaded(0))
     {
         CStreaming::RequestSpecialModel(0, "player",
@@ -286,15 +304,26 @@ static CPlayerPed *SampCreateLocalPed(int skin)
         CStreaming::LoadAllRequestedModels(true);
     }
     CPlayerPed::SetupPlayerPed(0);
-    CPlayerPed *ped = CWorld::Players[0].pPed;
+    ped = CWorld::Players[0].pPed;
     if (ped == NULL)
         return NULL;
+    sampPedActive = true;  // SetupPlayerPed adds the ped to the world
     ped->m_nPedFlags.bAllowMedicsToReviveMe = false;
     ped->SetCharCreatedBy(MISSION_CHAR);
     ped->GetPedIntelligence()->AddTaskDefault(new CTaskSimplePlayerOnFoot(), false);
     SampLog("created local player ped");
     SampApplySkin(ped, skin);
     return ped;
+}
+
+// Called from CGame::Initialise in SA-MP-only mode, where the single-player
+// script would create the player. The camera, the wanted level and streaming
+// all expect a local player ped from the first frame.
+extern "C" void PortSampCreateLocalPlayerPed(void)
+{
+    if (!PortSampOnlyMode())
+        return;
+    SampCreateLocalPed(0);
 }
 
 static unsigned long long SampMillis()
@@ -487,7 +516,6 @@ static void SampTickRemote(unsigned long long now)
 // Apply the SA-MP state to the game and send the local on-foot sync.
 static void PortSampTick(void)
 {
-    static bool havePed = false;
     static unsigned int lastTeleport = 0;
     static unsigned int lastSkin = 0;
     static unsigned int lastCamera = 0;
@@ -498,6 +526,7 @@ static void PortSampTick(void)
     static unsigned long long lastSync = 0;
     static int loggedPhase = -1;
 
+    PortTraceStage("SAMP/PortSampTick");
     SampGameUpdate u;
     PortSampGetGameUpdate(&u);
     int phase = !u.connected ? 0 : (u.spawned ? 3 : (u.hasSpawnInfo ? 2 : 1));
@@ -509,25 +538,43 @@ static void PortSampTick(void)
         SampLog(line);
         loggedPhase = phase;
     }
+    sampCrashConnected = u.connected;
+    sampCrashSpawned = u.spawned;
+    sampCrashHasSpawnInfo = u.hasSpawnInfo;
+    sampCrashSpectating = u.spectating;
+    sampCrashSkin = u.skin;
+    sampCrashPhase = phase;
+    sampCrashPlayerId = u.playerId;
+    sampCrashPos[0] = u.pos[0];
+    sampCrashPos[1] = u.pos[1];
+    sampCrashPos[2] = u.pos[2];
+    sampCrashHealth = u.health;
 
     bool wantPed = u.connected && !u.spectating && (u.spawned || u.hasSpawnInfo);
+    bool justActivated = false;
     CPlayerPed *ped = CWorld::Players[0].pPed;
     if (wantPed)
     {
-        if (!havePed || ped == NULL)
+        if (ped == NULL)
         {
             ped = SampCreateLocalPed(u.skin);
             if (ped != NULL)
             {
-                havePed = true;
                 lastTeleport = 0;
                 lastSkin = u.skinSerial;
                 lastSpawn = u.spawnSerial;
             }
         }
+        if (ped != NULL && !sampPedActive)
+        {
+            CPlayerPed::ReactivatePlayerPed(0);
+            sampPedActive = true;
+            justActivated = true;
+            SampLog("activated local player ped");
+        }
         if (ped != NULL)
         {
-            if (u.teleportSerial != lastTeleport)
+            if (u.teleportSerial != lastTeleport || (justActivated && u.hasSpawnInfo))
             {
                 ped->SetPosition(CVector(u.pos[0], u.pos[1], u.pos[2]));
                 ped->SetHeading(u.angle);
@@ -571,14 +618,15 @@ static void PortSampTick(void)
             }
         }
     }
-    else if (havePed)
+    else if (sampPedActive && ped != NULL)
     {
-        if (CWorld::Players[0].pPed != NULL)
-            CPlayerPed::RemovePlayerPed(0);
-        havePed = false;
+        // Keep the ped allocated: the game loop always needs a local player
+        // (wanted level, streaming, camera). Hide it until the server sets it.
+        CPlayerPed::DeactivatePlayerPed(0);
+        sampPedActive = false;
         lastTeleport = 0;
         lastSkin = 0;
-        SampLog("removed local player ped");
+        SampLog("deactivated local player ped");
     }
 
     if (u.cameraSerial != lastCamera)
@@ -2479,10 +2527,24 @@ static void CrashHandler(int signal, siginfo_t *info, void *context)
     const char *requested = getenv("GTASA_RENDERER");
     const char *description = PortRenderDescription();
     const char *failure = PortRenderFailure();
-    snprintf(details, sizeof(details), "game: %s\nrenderer: requested %s%s%s%s%s\n", game,
-             requested ? requested : "default", description && description[0] ? ", " : "",
-             description && description[0] ? description : "",
-             failure && failure[0] ? ", failure: " : "", failure && failure[0] ? failure : "");
+    int used = snprintf(details, sizeof(details), "game: %s\nrenderer: requested %s%s%s%s%s\n", game,
+                        requested ? requested : "default", description && description[0] ? ", " : "",
+                        description && description[0] ? description : "",
+                        failure && failure[0] ? ", failure: " : "", failure && failure[0] ? failure : "");
+#ifdef GTASA_PORT_SAMP
+    if (used > 0 && used < (int)sizeof(details))
+    {
+        void *localPed = (void *)CWorld::Players[0].pPed;
+        void *wanted = (void *)CWorld::Players[0].PlayerPedData.m_Wanted;
+        snprintf(details + used, sizeof(details) - (size_t)used,
+                 "samp: phase=%d connected=%d spawned=%d hasSpawnInfo=%d spectating=%d skin=%d playerId=%d "
+                 "pos=%.2f,%.2f,%.2f health=%.0f localPed=%p wanted=%p pedActive=%d\n",
+                 (int)sampCrashPhase, (int)sampCrashConnected, (int)sampCrashSpawned, (int)sampCrashHasSpawnInfo,
+                 (int)sampCrashSpectating, (int)sampCrashSkin, (int)sampCrashPlayerId, (double)sampCrashPos[0],
+                 (double)sampCrashPos[1], (double)sampCrashPos[2], (double)sampCrashHealth, localPed, wanted,
+                 sampPedActive ? 1 : 0);
+    }
+#endif
     PortCrashReport(signal, info, context, details);
     _exit(128 + signal);
 }

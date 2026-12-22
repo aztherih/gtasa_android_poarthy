@@ -23,6 +23,16 @@ extern "C" int PortSampOnlyMode(void);
 extern "C" void PortSampPrepareWorldAssets(void);
 extern "C" void PortSampLoadWorldObjectTypes(void);
 extern "C" void PortSampLoadWorldScene(void);
+extern "C" void PortSampCreateLocalPlayerPed(void);
+#endif
+#if defined(GTA_PORT) || defined(__ANDROID__)
+extern "C" void PortTraceStage(const char *stage);
+extern "C" void PortTraceEvent(const char *tag, const char *text);
+#define PORT_TRACE_STAGE(name) PortTraceStage(name)
+#define PORT_TRACE_EVENT(tag, text) PortTraceEvent(tag, text)
+#else
+#define PORT_TRACE_STAGE(name) ((void)0)
+#define PORT_TRACE_EVENT(tag, text) ((void)0)
 #endif
 #include "../Audio/AudioEngine.h"
 #include "../Animation/CutsceneMgr.h"
@@ -218,6 +228,7 @@ void CGame::InitAfterLostFocus()
 
 bool CGame::Initialise(const char *pDatFile)
 {
+    PORT_TRACE_STAGE("CGame::Initialise/Init1");
     Init1(pDatFile);
 
 #ifdef __ANDROID__
@@ -243,6 +254,7 @@ bool CGame::Initialise(const char *pDatFile)
 
     CColAccel::endCache();
 
+    PORT_TRACE_STAGE("CGame::Initialise/Init2");
     Init2(pDatFile);
 
     InitUnknownRenderingSubsystem();
@@ -254,9 +266,20 @@ bool CGame::Initialise(const char *pDatFile)
         CTheScripts::StartTestScript();
         CTheScripts::Process();
     }
+#ifdef __ANDROID__
+    else
+    {
+        // The single-player script normally makes the player ped. The game loop
+        // and the camera need one from the first frame in SA-MP mode too.
+        PORT_TRACE_STAGE("CGame::Initialise/local player ped");
+        PortSampCreateLocalPlayerPed();
+    }
+#endif
 
+    PORT_TRACE_STAGE("CGame::Initialise/camera");
     TheCamera.Process();
 
+    PORT_TRACE_STAGE("CGame::Initialise/Init3");
     Init3(pDatFile);
 
     return true;
@@ -601,6 +624,10 @@ void CGame::Process()
         int state = (int)gGameState;
         if (state != lastState) {
             fprintf(stderr, "game: state %d at frame %u\n", state, (unsigned)CTimer::m_FrameCounter);
+            char traceText[64];
+            snprintf(traceText, sizeof(traceText), "game state -> %d at frame %u", state,
+                     (unsigned)CTimer::m_FrameCounter);
+            PORT_TRACE_EVENT("game", traceText);
             lastState = state;
             lastFrame = CTimer::m_FrameCounter;
         } else if (CTimer::m_FrameCounter - lastFrame >= 120) {
@@ -610,19 +637,23 @@ void CGame::Process()
     }
 #endif
 
+    PORT_TRACE_STAGE("CGame::Process/pad");
     CPad::UpdatePads();
 
     g_LoadMonitor.BeginFrame();
 
+    PORT_TRACE_STAGE("CGame::Process/CStreaming::Update");
     millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
     CStreaming::Update();
     millisecondTimer = CTimer::GetCurrentTimeInMilleseconds() - millisecondTimer;
 
+    PORT_TRACE_STAGE("CGame::Process/cutscene");
     CCutsceneMgr::Update();
 
     if (!CCutsceneMgr::IsCutsceneProcessing() && !CTimer::m_CodePause)
         FrontEndMenuManager.Process();
 
+    PORT_TRACE_STAGE("CGame::Process/zones");
     CTheZones::Update();
     CCover::Update();
     CAudioZones::Update(false, TheCamera.GetPosition());
@@ -631,6 +662,7 @@ void CGame::Process()
 
     if (TIMER_NOT_PAUSED)
     {
+        PORT_TRACE_STAGE("CGame::Process/cheat+clock+weather");
         CSprite2d::SetRecipNearClip();
         CSprite2d::InitPerFrame();
         CFont::InitPerFrame();
@@ -646,8 +678,10 @@ void CGame::Process()
 #endif
             CTheScripts::Process();
 
+        PORT_TRACE_STAGE("CGame::Process/collision");
         CCollision::Update();
 
+        PORT_TRACE_STAGE("CGame::Process/paths+vehicles");
         ThePaths.UpdateStreaming(false);
 
         CTrain::UpdateTrains();
@@ -658,6 +692,7 @@ void CGame::Process()
         CSkidmarks::Update();
 
         CGlass::Update();
+        PORT_TRACE_STAGE("CGame::Process/CWanted::UpdateEachFrame");
         CWanted::UpdateEachFrame();
         CCreepingFire::Update();
 
@@ -685,6 +720,7 @@ void CGame::Process()
             }
         }
 
+        PORT_TRACE_STAGE("CGame::Process/weapons+population");
         CWeapon::UpdateWeapons();
 
         if (ambientPopulation && !CCutsceneMgr::IsCutsceneRunning())
@@ -702,6 +738,7 @@ void CGame::Process()
 
         CReplay::Update();
 
+        PORT_TRACE_STAGE("CGame::Process/CWorld::Process");
         CWorld::Process();
 
         // ME (#3296): libGTASA's eOldMode, eMode, TotalCarsOnMap, bCpraceActive and bHeist4Active are mobile's traffic
@@ -711,6 +748,7 @@ void CGame::Process()
 
         if (!CTimer::bSkipProcessThisFrame)
         {
+            PORT_TRACE_STAGE("CGame::Process/pickups+garages");
             CPickups::Update();
             CCarCtrl::PruneVehiclesOfInterest();
 
@@ -723,6 +761,7 @@ void CGame::Process()
             CRopes::Update();
         }
 
+        PORT_TRACE_STAGE("CGame::Process/posteffects");
         CPostEffects::Update();
 
         CTimeCycle::Update();
@@ -731,6 +770,7 @@ void CGame::Process()
         if (g_InterestingEvents.IsActive())
             g_InterestingEvents.ScanForNearbyEntities();
 
+        PORT_TRACE_STAGE("CGame::Process/camera");
         if (replayNotInProgress())
             TheCamera.Process();
         else
@@ -740,6 +780,7 @@ void CGame::Process()
 
         if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
         {
+            PORT_TRACE_STAGE("CGame::Process/gamelogic");
             CGameLogic::Update();
             CGangWars::Update();
 #if defined(GTA_PORT)
@@ -749,11 +790,13 @@ void CGame::Process()
 #endif
         }
 
+        PORT_TRACE_STAGE("CGame::Process/conversations");
         CConversations::Update();
         CPedToPlayerConversations::Update();
 
         CBridge::Update();
 
+        PORT_TRACE_STAGE("CGame::Process/coronas+shadows");
         CCoronas::DoSunAndMoon();
         CCoronas::Update();
 
@@ -790,6 +833,7 @@ void CGame::Process()
         g_procObjMan.Update();
 
         g_waterCreatureMan.Update(CTimer::GetTimeStepInSeconds());
+        PORT_TRACE_STAGE("CGame::Process/end");
     }
 
     CWaterLevel::PreRenderWater();

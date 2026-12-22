@@ -9,6 +9,10 @@
 // the ARM64 link register for leaf functions; a corrupted chain falls back to scanning the thread's stack for
 // executable addresses. Reading another process's memory isn't needed: every address is first checked against
 // the readable stack mapping in /proc/self/maps.
+//
+// The report also names each executable frame from the ELF's .dynsym (Android keeps the native library
+// uncompressed in base.apk, and the build exports every function), and dumps the trace ring: the last game
+// stage being run and the last events the SA-MP client and game code recorded (PortTraceStage/PortTraceEvent).
 #include "platform.h"
 
 #include <fcntl.h>
@@ -27,6 +31,11 @@
 
 #if defined(__ANDROID__)
 #include <sys/system_properties.h>
+#endif
+
+#if defined(__linux__)
+#include <cxxabi.h>
+#include <elf.h>
 #endif
 
 #if defined(__x86_64__) && !defined(__ANDROID__)
@@ -75,6 +84,21 @@ char deviceInfo[8192];
 int deviceInfoLength;
 char crashLogPath[512];
 int crashLogFd = -1;
+
+// ---- trace ring (PortTraceStage / PortTraceEvent) ----
+struct TraceEvent
+{
+    unsigned long long timeNs;
+    int tid;
+    char tag[24];
+    char text[112];
+};
+const int TRACE_EVENT_MAX = 256;
+TraceEvent traceEvents[TRACE_EVENT_MAX];
+volatile unsigned traceTotal;
+char traceStage[80];
+unsigned long long traceStageStartNs;
+volatile int traceStageTid;
 
 void CopyText(char *dst, int cap, const char *src)
 {
@@ -722,7 +746,225 @@ void PrintDetails(const char *details)
         Printf("\n");
 }
 
+unsigned long long TraceNowNs()
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (unsigned long long)ts.tv_sec * 1000000000ULL + (unsigned long long)ts.tv_nsec;
+}
+
+int TraceTid()
+{
+    return (int)syscall(SYS_gettid);
+}
+
+void PrintTrace()
+{
+    Printf("--- last traced game stage ---\n");
+    if (traceStage[0])
+    {
+        unsigned long long now = TraceNowNs();
+        double ageMs = traceStageStartNs && now >= traceStageStartNs
+                           ? (double)(now - traceStageStartNs) / 1000000.0
+                           : -1.0;
+        Printf("stage: %s (thread %d, %.1f ms before the report)\n", traceStage, traceStageTid, ageMs);
+    }
+    else
+        Printf("(no stage recorded)\n");
+    unsigned total = __atomic_load_n(&traceTotal, __ATOMIC_ACQUIRE);
+    unsigned shown = total < (unsigned)TRACE_EVENT_MAX ? total : (unsigned)TRACE_EVENT_MAX;
+    Printf("--- recent trace events (last %u of %u, oldest first) ---\n", shown, total);
+    if (shown == 0)
+    {
+        Printf("(none)\n");
+        return;
+    }
+    unsigned first = total - shown;
+    unsigned long long oldest = traceEvents[first % TRACE_EVENT_MAX].timeNs;
+    for (unsigned i = first; i < total; i++)
+    {
+        const TraceEvent &e = traceEvents[i % TRACE_EVENT_MAX];
+        double relMs = e.timeNs >= oldest ? (double)(e.timeNs - oldest) / 1000000.0 : 0.0;
+        Printf("[+%9.1f ms] [t%d] [%s] %s\n", relMs, e.tid, e.tag, e.text);
+    }
+}
+
+bool PreadAll(int fd, void *buffer, size_t size, off_t offset)
+{
+    char *p = (char *)buffer;
+    size_t done = 0;
+    while (done < size)
+    {
+        ssize_t got = pread(fd, p + done, size - done, offset + (off_t)done);
+        if (got <= 0)
+            return false;
+        done += (size_t)got;
+    }
+    return true;
+}
+
+// Name one code address from the ELF file that backs its executable mapping.
+// Android stores each native library uncompressed in base.apk: the mapping's
+// file offset is the embedded ELF's start (first PT_LOAD has offset 0), so the
+// ELF headers, section table and .dynsym are read from the APK. Other shared
+// objects are read from their own file. The nearest function symbol whose
+// range contains the address is returned as "name+0xoffset".
+bool FindElfSymbol(uintptr_t address, const ExecMapping *mapping, char *out, int cap)
+{
+    if (!mapping || !mapping->path[0] || mapping->path[0] != '/')
+        return false;
+    int fd = open(mapping->path, O_RDONLY);
+    if (fd < 0)
+        return false;
+    static Elf64_Ehdr eh;
+    static Elf64_Phdr phdrs[32];
+    static Elf64_Shdr shdrs[128];
+    static char symChunk[128 * sizeof(Elf64_Sym)];
+    static char nameBuffer[512];
+    bool ok = false;
+    off_t elfStart = (off_t)mapping->offset;
+    if (!PreadAll(fd, &eh, sizeof(eh), elfStart) || memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
+        eh.e_ident[EI_CLASS] != ELFCLASS64)
+    {
+        elfStart = 0;
+        if (!PreadAll(fd, &eh, sizeof(eh), 0) || memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
+            eh.e_ident[EI_CLASS] != ELFCLASS64)
+        {
+            close(fd);
+            return false;
+        }
+    }
+    uintptr_t fileOffset = (uintptr_t)((off_t)mapping->offset - elfStart) + (address - mapping->start);
+    uintptr_t vaddr = fileOffset;
+    if (eh.e_phnum > 0 && eh.e_phnum <= 32 && eh.e_phentsize == sizeof(Elf64_Phdr) &&
+        PreadAll(fd, phdrs, sizeof(Elf64_Phdr) * eh.e_phnum, (off_t)eh.e_phoff))
+    {
+        bool found = false;
+        for (int i = 0; i < eh.e_phnum; i++)
+        {
+            if (phdrs[i].p_type != PT_LOAD)
+                continue;
+            if (fileOffset >= phdrs[i].p_offset && fileOffset < phdrs[i].p_offset + phdrs[i].p_filesz)
+            {
+                vaddr = (uintptr_t)phdrs[i].p_vaddr + (fileOffset - (uintptr_t)phdrs[i].p_offset);
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            vaddr = fileOffset;
+    }
+    if (eh.e_shoff == 0 || eh.e_shnum == 0 || eh.e_shnum > 128 || eh.e_shentsize != sizeof(Elf64_Shdr) ||
+        !PreadAll(fd, shdrs, sizeof(Elf64_Shdr) * eh.e_shnum, (off_t)eh.e_shoff))
+    {
+        close(fd);
+        return false;
+    }
+    int symIndex = -1;
+    for (int i = 0; i < eh.e_shnum; i++)
+    {
+        if (shdrs[i].sh_type == SHT_DYNSYM)
+        {
+            symIndex = i;
+            break;
+        }
+        if (symIndex < 0 && shdrs[i].sh_type == SHT_SYMTAB)
+            symIndex = i;
+    }
+    if (symIndex < 0 || shdrs[symIndex].sh_link >= eh.e_shnum)
+    {
+        close(fd);
+        return false;
+    }
+    const Elf64_Shdr &symSh = shdrs[symIndex];
+    const Elf64_Shdr &strSh = shdrs[symSh.sh_link];
+    unsigned count = (unsigned)(symSh.sh_size / sizeof(Elf64_Sym));
+    unsigned bestName = 0;
+    uintptr_t bestValue = 0;
+    bool bestIsFunc = false;
+    bool haveBest = false;
+    unsigned perChunk = (unsigned)(sizeof(symChunk) / sizeof(Elf64_Sym));
+    for (unsigned base = 0; base < count; base += perChunk)
+    {
+        unsigned take = count - base;
+        if (take > perChunk)
+            take = perChunk;
+        if (!PreadAll(fd, symChunk, (size_t)take * sizeof(Elf64_Sym),
+                      (off_t)(symSh.sh_offset + (uint64_t)base * sizeof(Elf64_Sym))))
+            break;
+        const Elf64_Sym *syms = (const Elf64_Sym *)symChunk;
+        for (unsigned i = 0; i < take; i++)
+        {
+            const Elf64_Sym &s = syms[i];
+            unsigned type = ELF64_ST_TYPE(s.st_info);
+            if (type != STT_FUNC && !(type == STT_NOTYPE && s.st_size != 0))
+                continue;
+            if (s.st_value == 0 || s.st_name == 0 || vaddr < s.st_value)
+                continue;
+            if (s.st_size != 0)
+            {
+                if (vaddr >= s.st_value + s.st_size)
+                    continue;
+            }
+            else if (vaddr - s.st_value > 0x4000)
+                continue;
+            bool isFunc = type == STT_FUNC;
+            if (!haveBest || s.st_value > bestValue || (s.st_value == bestValue && isFunc && !bestIsFunc))
+            {
+                haveBest = true;
+                bestValue = (uintptr_t)s.st_value;
+                bestName = (unsigned)s.st_name;
+                bestIsFunc = isFunc;
+            }
+        }
+    }
+    if (haveBest && bestName < strSh.sh_size)
+    {
+        unsigned room = (unsigned)(strSh.sh_size - bestName);
+        unsigned want = room < sizeof(nameBuffer) - 1 ? room : (unsigned)(sizeof(nameBuffer) - 1);
+        if (want > 0 && PreadAll(fd, nameBuffer, want, (off_t)(strSh.sh_offset + bestName)))
+        {
+            nameBuffer[want] = 0;
+            if (nameBuffer[0] != 0)
+            {
+                const char *name = nameBuffer;
+                static char demangled[1024];
+                if (strlen(nameBuffer) < 400)
+                {
+                    size_t demangledLen = sizeof(demangled);
+                    int status = 0;
+                    char *readable = abi::__cxa_demangle(nameBuffer, demangled, &demangledLen, &status);
+                    if (status == 0 && readable != NULL)
+                        name = readable;
+                }
+                snprintf(out, (size_t)cap, "%s+0x%llx", name, (unsigned long long)(vaddr - bestValue));
+                ok = true;
+            }
+        }
+    }
+    close(fd);
+    return ok;
+}
+
 }  // namespace
+
+extern "C" void PortTraceEvent(const char *tag, const char *text)
+{
+    unsigned seq = __atomic_fetch_add(&traceTotal, 1, __ATOMIC_RELAXED);
+    TraceEvent &e = traceEvents[seq % TRACE_EVENT_MAX];
+    e.timeNs = TraceNowNs();
+    e.tid = TraceTid();
+    CopyText(e.tag, sizeof(e.tag), tag ? tag : "");
+    CopyText(e.text, sizeof(e.text), text ? text : "");
+}
+
+extern "C" void PortTraceStage(const char *stage)
+{
+    CopyText(traceStage, sizeof(traceStage), stage ? stage : "");
+    traceStageStartNs = TraceNowNs();
+    traceStageTid = TraceTid();
+}
 
 void PortCrashReport(int signal, siginfo_t *info, void *context, const char *details)
 {
@@ -776,6 +1018,7 @@ void PortCrashReport(int signal, siginfo_t *info, void *context, const char *det
         Printf("when: unix %lld, monotonic %lld.%03lld s\n", (long long)time(NULL), (long long)now.tv_sec,
                (long long)(now.tv_nsec / 1000000));
     PrintDetails(details);
+    PrintTrace();
     Printf("--- device and hardware ---\n");
     if (deviceInfoLength)
         Append(deviceInfo, deviceInfoLength);
@@ -797,9 +1040,14 @@ void PortCrashReport(int signal, siginfo_t *info, void *context, const char *det
         {
             uintptr_t base = mapping->start - mapping->offset;
             uintptr_t offset = frames[i] - base;
-            Printf("  #%02d%s 0x%llx %s+0x%llx (base 0x%llx, file offset 0x%llx)\n", i,
+            char symbol[512];
+            symbol[0] = 0;
+            // Frames after #0 are return addresses: name the call, the byte before the return address
+            FindElfSymbol(i == 0 ? frames[i] : frames[i] - 1, mapping, symbol, (int)sizeof(symbol));
+            Printf("  #%02d%s 0x%llx %s+0x%llx (base 0x%llx, file offset 0x%llx)%s%s\n", i,
                    uncertain[i] ? "?" : " ", (unsigned long long)frames[i], PathText(mapping->path),
-                   (unsigned long long)offset, (unsigned long long)base, (unsigned long long)offset);
+                   (unsigned long long)offset, (unsigned long long)base, (unsigned long long)offset,
+                   symbol[0] ? " " : "", symbol);
         }
         else
             Printf("  #%02d%s 0x%llx (not in an executable mapping)\n", i, uncertain[i] ? "?" : " ",
@@ -846,5 +1094,9 @@ void PortCrashReport(int, siginfo_t *, void *, const char *) {}
 extern "C" void PortCrashPrepare(const char *) {}
 
 extern "C" void PortCrashSetVersion(const char *version) { (void)version; }
+
+extern "C" void PortTraceEvent(const char *, const char *) {}
+
+extern "C" void PortTraceStage(const char *) {}
 
 #endif
