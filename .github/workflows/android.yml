@@ -92,6 +92,15 @@ jobs:
       - name: Fetch EAX header
         run: sh port/android/tools/fetch-eax.sh
 
+      - name: Cache RakNet
+        uses: actions/cache@v4
+        with:
+          path: deps/raknet
+          key: raknet-b4d5d68169f235ea9ac69181ad5b57f7140dcfbb
+
+      - name: Fetch RakNet
+        run: sh port/linux/platform/samp/fetch-raknet.sh deps/raknet
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

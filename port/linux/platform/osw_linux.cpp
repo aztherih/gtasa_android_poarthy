@@ -38,6 +38,10 @@
 #include <ucontext.h>
 #endif
 
+#ifdef GTASA_PORT_SAMP
+extern "C" void PortSampProcess(void);
+#endif
+
 #include "Animation/CutsceneMgr.h"
 #include "Core/Camera.h"
 #include "Core/ModelIds.h"
@@ -1613,6 +1617,9 @@ void MessageLoop()
 {
     PortEvent event;
     PortHangBeat();
+#ifdef GTASA_PORT_SAMP
+    PortSampProcess();
+#endif
     while (PortWindowPollEvent(&event))
         HandleEvent(event);
 

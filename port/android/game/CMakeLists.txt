@@ -202,6 +202,8 @@ set_property(SOURCE ${REPO_ROOT}/port/android/audio/usertracks_minimp3.cpp
              APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
 target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/port/android/third_party/minimp3)
 set_property(SOURCE ${PORT_LINUX}/platform/diagnostics.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_SDL2)
+# the SA-MP client's frame-loop pump in osw_linux.cpp MessageLoop
+target_compile_definitions(gtasa_platform PRIVATE GTASA_PORT_SAMP)
 set_property(SOURCE ${PORT_LINUX}/stubs/render_null.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_GLES2)
 
 set(GTASA_CORE_OBJECTS

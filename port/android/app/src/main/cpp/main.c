@@ -60,6 +60,13 @@ extern void PortMissionRetry(void);
 extern void PortMissionSkip(void);
 extern void PortMissionDismissPrompt(void);
 
+/* SA-MP client bridge (port/linux/platform/samp/samp_bridge.cpp). */
+extern void PortSampConnect(const char *host, int port, const char *nickname);
+extern void PortSampDisconnect(void);
+extern int PortSampSendChat(const char *message);
+extern void PortSampGetStatus(char *out, int outSize);
+extern int PortSampPopChat(char *out, int outSize);
+
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIEnv *env, jclass clazz, jboolean paused)
 {
     (void)env;
@@ -93,6 +100,57 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeMissionDismiss
     (void)env;
     (void)clazz;
     PortMissionDismissPrompt();
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampConnect(JNIEnv *env, jclass clazz, jstring host,
+                                                                            jint port, jstring nickname)
+{
+    (void)clazz;
+    const char *hostChars = host ? (*env)->GetStringUTFChars(env, host, NULL) : NULL;
+    const char *nickChars = nickname ? (*env)->GetStringUTFChars(env, nickname, NULL) : NULL;
+    PortSampConnect(hostChars ? hostChars : "", (int)port, nickChars ? nickChars : "");
+    if (hostChars)
+        (*env)->ReleaseStringUTFChars(env, host, hostChars);
+    if (nickChars)
+        (*env)->ReleaseStringUTFChars(env, nickname, nickChars);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampDisconnect(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    PortSampDisconnect();
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampSendChat(JNIEnv *env, jclass clazz,
+                                                                                  jstring message)
+{
+    (void)clazz;
+    if (!message)
+        return JNI_FALSE;
+    const char *chars = (*env)->GetStringUTFChars(env, message, NULL);
+    int ok = chars ? PortSampSendChat(chars) : 0;
+    if (chars)
+        (*env)->ReleaseStringUTFChars(env, message, chars);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetStatus(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    char buffer[512];
+    buffer[0] = 0;
+    PortSampGetStatus(buffer, (int)sizeof(buffer));
+    return (*env)->NewStringUTF(env, buffer);
+}
+
+JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampPopChat(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    char buffer[600];
+    if (!PortSampPopChat(buffer, (int)sizeof(buffer)))
+        return NULL;
+    return (*env)->NewStringUTF(env, buffer);
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadAxis(JNIEnv *env, jclass clazz, jint axis,

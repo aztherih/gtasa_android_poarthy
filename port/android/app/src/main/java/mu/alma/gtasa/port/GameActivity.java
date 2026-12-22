@@ -10,6 +10,7 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
+import android.text.InputType;
 import android.os.Handler;
 import android.os.Looper;
 import android.app.AlertDialog;
@@ -20,7 +21,11 @@ import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
@@ -49,6 +54,36 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private SensorManager gyroSensorManager;
     private Sensor gyroSensor;
     private boolean gyroRegistered;
+    private AlertDialog sampDialog;
+    private TextView sampStatusView;
+    private TextView sampChatView;
+    private EditText sampHostView;
+    private EditText sampPortView;
+    private EditText sampNickView;
+    private EditText sampMessageView;
+    private boolean sampPolling;
+    private final StringBuilder sampHistory = new StringBuilder();
+    private final Handler sampHandler = new Handler(Looper.getMainLooper());
+    private final Runnable sampPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!sampPolling)
+                return;
+            if (sampStatusView != null)
+                sampStatusView.setText(nativeSampGetStatus());
+            String line;
+            boolean added = false;
+            while ((line = nativeSampPopChat()) != null) {
+                if (sampHistory.length() > 6000)
+                    sampHistory.delete(0, sampHistory.length() - 4000);
+                sampHistory.append(line).append('\n');
+                added = true;
+            }
+            if (added && sampChatView != null)
+                sampChatView.setText(sampHistory);
+            sampHandler.postDelayed(this, 250);
+        }
+    };
     private boolean aiming;
     private boolean resumed;
     private boolean gyroFramePosted;
@@ -138,6 +173,160 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             fpsView.setGravity(Gravity.START);
             mLayout.addView(fpsView, params);
         }
+
+        if (mLayout != null) {
+            float density = getResources().getDisplayMetrics().density;
+            Button sampButton = new Button(this);
+            sampButton.setText("SA-MP");
+            sampButton.setTextSize(12);
+            sampButton.setAllCaps(false);
+            sampButton.setTextColor(0xFFF3D27A);
+            sampButton.setBackgroundColor(0x99101418);
+            sampButton.setPadding((int) (12 * density), (int) (6 * density),
+                    (int) (12 * density), (int) (6 * density));
+            RelativeLayout.LayoutParams sampParams = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sampParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            sampParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            sampParams.topMargin = (int) (6 * density);
+            sampButton.setOnClickListener(v -> showSampDialog());
+            mLayout.addView(sampButton, sampParams);
+        }
+    }
+
+    private void showSampDialog() {
+        if (sampDialog != null && sampDialog.isShowing())
+            return;
+        SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (12 * density);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+
+        LinearLayout serverRow = new LinearLayout(this);
+        serverRow.setOrientation(LinearLayout.HORIZONTAL);
+        sampHostView = new EditText(this);
+        sampHostView.setHint("Server IP");
+        sampHostView.setSingleLine(true);
+        sampHostView.setText(prefs.getString(LauncherSettings.KEY_SAMP_HOST, ""));
+        sampPortView = new EditText(this);
+        sampPortView.setHint("Port");
+        sampPortView.setSingleLine(true);
+        sampPortView.setInputType(InputType.TYPE_CLASS_NUMBER);
+        sampPortView.setText(String.valueOf(prefs.getInt(LauncherSettings.KEY_SAMP_PORT, 7777)));
+        serverRow.addView(sampHostView, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        serverRow.addView(sampPortView, new LinearLayout.LayoutParams((int) (90 * density),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(serverRow);
+
+        sampNickView = new EditText(this);
+        sampNickView.setHint("Nickname");
+        sampNickView.setSingleLine(true);
+        sampNickView.setText(prefs.getString(LauncherSettings.KEY_SAMP_NICK, "Player"));
+        box.addView(sampNickView);
+
+        sampStatusView = new TextView(this);
+        sampStatusView.setTextSize(12);
+        sampStatusView.setText(nativeSampGetStatus());
+        box.addView(sampStatusView);
+
+        LinearLayout connectRow = new LinearLayout(this);
+        connectRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button connectButton = new Button(this);
+        connectButton.setText("Connect");
+        connectButton.setAllCaps(false);
+        connectButton.setOnClickListener(v -> {
+            String host = sampHostView.getText().toString().trim();
+            String nick = sampNickView.getText().toString().trim();
+            int port = 7777;
+            try {
+                port = Integer.parseInt(sampPortView.getText().toString().trim());
+            } catch (NumberFormatException ignored) {
+            }
+            if (host.isEmpty() || nick.isEmpty()) {
+                sampStatusView.setText("Enter the server address and a nickname");
+                return;
+            }
+            prefs.edit()
+                    .putString(LauncherSettings.KEY_SAMP_HOST, host)
+                    .putInt(LauncherSettings.KEY_SAMP_PORT, port)
+                    .putString(LauncherSettings.KEY_SAMP_NICK, nick)
+                    .apply();
+            nativeSampConnect(host, port, nick);
+            sampStatusView.setText(nativeSampGetStatus());
+        });
+        Button disconnectButton = new Button(this);
+        disconnectButton.setText("Disconnect");
+        disconnectButton.setAllCaps(false);
+        disconnectButton.setOnClickListener(v -> {
+            nativeSampDisconnect();
+            sampStatusView.setText(nativeSampGetStatus());
+        });
+        connectRow.addView(connectButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        connectRow.addView(disconnectButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(connectRow);
+
+        sampChatView = new TextView(this);
+        sampChatView.setTextSize(12);
+        sampChatView.setTextColor(Color.WHITE);
+        sampChatView.setText(sampHistory);
+        ScrollView chatScroll = new ScrollView(this);
+        chatScroll.addView(sampChatView);
+        box.addView(chatScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                (int) (160 * density)));
+
+        LinearLayout messageRow = new LinearLayout(this);
+        messageRow.setOrientation(LinearLayout.HORIZONTAL);
+        sampMessageView = new EditText(this);
+        sampMessageView.setHint("Message");
+        sampMessageView.setSingleLine(true);
+        Button sendButton = new Button(this);
+        sendButton.setText("Send");
+        sendButton.setAllCaps(false);
+        sendButton.setOnClickListener(v -> {
+            String text = sampMessageView.getText().toString();
+            if (text.isEmpty())
+                return;
+            if (nativeSampSendChat(text)) {
+                sampMessageView.setText("");
+            } else if (sampStatusView != null) {
+                sampStatusView.setText("Not connected");
+            }
+        });
+        messageRow.addView(sampMessageView, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        messageRow.addView(sendButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(messageRow);
+
+        sampDialog = new AlertDialog.Builder(this)
+                .setTitle("SA-MP")
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .create();
+        sampDialog.setOnDismissListener(dialog -> {
+            stopSampPolling();
+            sampDialog = null;
+        });
+        sampDialog.show();
+        startSampPolling();
+    }
+
+    private void startSampPolling() {
+        if (sampPolling)
+            return;
+        sampPolling = true;
+        sampHandler.post(sampPoll);
+    }
+
+    private void stopSampPolling() {
+        sampPolling = false;
+        sampHandler.removeCallbacks(sampPoll);
     }
 
     private static int clampSensitivity(int value) {
@@ -272,6 +461,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     @Override
     protected void onPause() {
         resumed = false;
+        stopSampPolling();
         if (controls != null)
             controls.releaseAll();
         stopGyro();
@@ -288,6 +478,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         super.onResume();
         resumed = true;
         nativeSetPaused(false);
+        if (sampDialog != null && sampDialog.isShowing())
+            startSampPolling();
         if (aiming)
             startGyro();
         if (fpsView != null) {
@@ -385,6 +577,16 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static native void nativeMissionSkip();
 
     private static native void nativeMissionDismiss();
+
+    private static native void nativeSampConnect(String host, int port, String nickname);
+
+    private static native void nativeSampDisconnect();
+
+    private static native boolean nativeSampSendChat(String message);
+
+    private static native String nativeSampGetStatus();
+
+    private static native String nativeSampPopChat();
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {

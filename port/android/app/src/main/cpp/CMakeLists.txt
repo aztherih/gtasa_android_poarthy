@@ -61,6 +61,23 @@ add_subdirectory("${SDL2_DIR}" "${CMAKE_BINARY_DIR}/SDL2" EXCLUDE_FROM_ALL)
 # It defines GTASA_CORE_OBJECTS (object libraries) in this scope.
 add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 
+# SA-MP client: open.mp's RakNet (client build) and the port's protocol client.
+set(RAKNET_DIR "${REPO_ROOT}/deps/raknet")
+if(NOT EXISTS "${RAKNET_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR
+        "RakNet not found at ${RAKNET_DIR}. Run port/linux/platform/samp/fetch-raknet.sh deps/raknet first.")
+endif()
+set(OPENMP_CLIENT_BUILD ON CACHE BOOL "" FORCE)
+add_subdirectory("${RAKNET_DIR}" "${CMAKE_BINARY_DIR}/raknet" EXCLUDE_FROM_ALL)
+add_library(gtasa_samp STATIC
+    "${REPO_ROOT}/port/linux/platform/samp/samp_client.cpp"
+    "${REPO_ROOT}/port/linux/platform/samp/samp_bridge.cpp")
+target_include_directories(gtasa_samp PUBLIC "${REPO_ROOT}/port/linux/platform/samp")
+target_include_directories(gtasa_samp PRIVATE
+    "${RAKNET_DIR}/Include"
+    "${RAKNET_DIR}/Include/raknet")
+target_link_libraries(gtasa_samp PUBLIC raknet)
+
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
 add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
@@ -73,6 +90,7 @@ target_compile_options(main PRIVATE -Wall -Wextra -O2 -fno-omit-frame-pointer)
 target_link_libraries(main
     c++_static
     c++abi
+    gtasa_samp
     SDL2::SDL2
     openal
     gtasa_vorbis

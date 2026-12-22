@@ -21,6 +21,9 @@ final class LauncherSettings {
     static final String KEY_GYRO_INVERT_X = "gyro_invert_x";
     static final String KEY_GYRO_INVERT_Y = "gyro_invert_y";
     static final String KEY_SHADOWS = "shadows";
+    static final String KEY_SAMP_HOST = "samp_host";
+    static final String KEY_SAMP_PORT = "samp_port";
+    static final String KEY_SAMP_NICK = "samp_nick";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
     static final String DEFAULT_SHADOWS = "low";
