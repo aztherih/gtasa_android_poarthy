@@ -1,177 +1,101 @@
 // Test gamemode for the GTASA Android SA-MP client work.
 //
-// Several modes, static vehicles for physics/sync checks, walking actors and
-// NPC-driven trains. Mode is chosen in class selection or with /mode <0-3>.
-// Every callback and mode switch is written to the server log with the
-// [SAMPTEST] prefix so behavior can be read from log.txt.
+// Simple scene: two cars (Infernus and Elegy) and six walking NPCs. The NPCs
+// patrol between two points so on-foot sync, movement and collisions can be
+// tested against the client. Every callback and NPC move is written to the
+// server log with the [SAMPTEST] prefix.
 
 #include <open.mp>
 
 #define LOG_TAG "[SAMPTEST] "
 
-#define MODE_COUNT 4
-#define MODE_VEHICLES 0
-#define MODE_NPC 1
-#define MODE_DM 2
-#define MODE_FREEROAM 3
+#define TEST_CAR_COUNT 2
+#define TEST_NPC_COUNT 6
 
-#define TEST_ACTOR_COUNT 10
-#define MAX_TRAINS 5
-#define TRAIN_MODEL 538
-#define TRAIN_NPC_SKIN 7
-
-new const gModeNames[MODE_COUNT][] = {
-    "Vehicle Playground",
-    "NPC Showcase",
-    "Deathmatch",
-    "Free Roam"
-};
-
-// Spawn point and facing angle of each mode.
-new const Float:gSpawnPos[MODE_COUNT][4] = {
-    {-1291.6622, 2513.7566, 87.0500, 355.0},   // Red County hill (Vehicle Playground)
-    {1700.7551, -1953.6531, 14.8756, 190.0},   // Unity Station platform (NPC Showcase)
-    {2495.2000, -1695.2000, 13.5000, 180.0},   // Grove Street (Deathmatch)
-    {2495.2000, -1695.2000, 13.5000, 0.0}      // Grove Street (Free Roam)
-};
+new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 355.0};
 
 // ---- static vehicles -------------------------------------------------------
 
-new const gVehModel[] = {
-    // Vehicle Playground (Red County): sports cars, bikes, big vehicles, a plane.
-    411, 451, 415, 429, 522, 468, 444, 406, 495, 424, 520, 513,
-    // Deathmatch (Grove Street)
-    492, 405,
-    // Free Roam (Grove Street)
-    411, 451, 522, 468, 444, 424,
-    // NPC Showcase: train locomotives (driven by NPCs)
-    538, 538, 538, 538, 538
+new const gCarModel[TEST_CAR_COUNT] = {
+    411, // Infernus
+    451  // Elegy
 };
 
-new const Float:gVehPos[][4] = {
-    // Mode 0: -1291.. area, two rows along the road.
-    {-1283.0, 2521.0, 87.05, 0.0},
-    {-1283.0, 2527.0, 87.05, 0.0},
+new const Float:gCarPos[TEST_CAR_COUNT][4] = {
     {-1290.0, 2521.0, 87.05, 0.0},
-    {-1290.0, 2527.0, 87.05, 0.0},
-    {-1297.0, 2521.0, 87.05, 0.0},
-    {-1297.0, 2527.0, 87.05, 0.0},
-    {-1304.0, 2521.0, 87.05, 0.0},
-    {-1304.0, 2527.0, 87.05, 0.0},
-    {-1311.0, 2521.0, 87.05, 0.0},
-    {-1311.0, 2527.0, 87.05, 0.0},
-    {-1318.0, 2521.0, 87.05, 0.0},
-    {-1318.0, 2527.0, 87.05, 0.0},
-    // Mode 2: Grove Street
-    {2502.0, -1698.0, 13.5, 90.0},
-    {2502.0, -1690.0, 13.5, 90.0},
-    // Mode 3: Grove Street
-    {2509.0, -1698.0, 13.5, 90.0},
-    {2509.0, -1690.0, 13.5, 90.0},
-    {2516.0, -1694.0, 13.5, 90.0},
-    {2516.0, -1700.0, 13.5, 90.0},
-    {2523.0, -1694.0, 13.5, 90.0},
-    {2523.0, -1701.0, 13.5, 90.0},
-    // Train stations: Unity, Market, Cranberry, Yellow Bell, Linden.
-    {1700.7551, -1953.6531, 14.8756, 190.0},
-    {814.6358, -1361.7816, -0.2226, 190.0},
-    {-1942.7950, 168.4164, 27.0006, 190.0},
-    {1462.0745, 2630.8787, 10.8203, 190.0},
-    {2853.2910, 1348.4590, 11.1272, 190.0}
+    {-1283.0, 2521.0, 87.05, 0.0}
 };
 
-new const gVehColours[][2] = {
-    {126, 126}, {3, 3}, {6, 6}, {25, 25}, {29, 29}, {36, 36},
-    {44, 44}, {52, 52}, {60, 60}, {73, 73}, {79, 79}, {86, 86},
-    {30, 30}, {0, 0},
-    {1, 1}, {3, 3}, {6, 6}, {29, 29}, {36, 36}, {79, 79},
-    {1, 1}, {1, 1}, {1, 1}, {1, 1}, {1, 1}
+new const gCarColours[TEST_CAR_COUNT][2] = {
+    {126, 126},
+    {3, 3}
 };
 
-new gVehicles[sizeof(gVehModel)];
-new gVehicleCount = 0;
+new gCars[TEST_CAR_COUNT];
+new gCarCount = 0;
 
-// ---- walking actors (NPC Showcase, Unity Station) --------------------------
+// ---- walking NPCs ----------------------------------------------------------
 
-new const Float:gActorPos[TEST_ACTOR_COUNT][4] = {
-    {1704.0, -1952.0, 14.8756, 190.0},
-    {1705.5, -1954.0, 14.8756, 190.0},
-    {1703.0, -1956.0, 14.8756, 170.0},
-    {1698.0, -1951.0, 14.8756, 190.0},
-    {1696.0, -1954.5, 14.8756, 190.0},
-    {1708.0, -1950.0, 14.8756, 200.0},
-    {1709.0, -1956.5, 14.8756, 180.0},
-    {1692.0, -1950.0, 14.8756, 190.0},
-    {1700.0, -1958.5, 14.8756, 170.0},
-    {1706.5, -1959.0, 14.8756, 180.0}
+new const gNpcNames[TEST_NPC_COUNT][] = {
+    "TestNpc0",
+    "TestNpc1",
+    "TestNpc2",
+    "TestNpc3",
+    "TestNpc4",
+    "TestNpc5"
 };
 
-new const gActorSkin[TEST_ACTOR_COUNT] = {7, 10, 23, 29, 60, 86, 101, 121, 162, 264};
+new const gNpcSkin[TEST_NPC_COUNT] = {7, 10, 23, 29, 60, 86};
 
-new gActors[TEST_ACTOR_COUNT];
-new gActorCount = 0;
-
-// ---- NPC-driven trains -----------------------------------------------------
-
-new const gTrainNames[MAX_TRAINS][] = {
-    "TrainDriverUnity",
-    "TrainDriverMarket",
-    "TrainDriverCranberry",
-    "TrainDriverYellowBell",
-    "TrainDriverLinden"
+new const Float:gNpcWaypoints[TEST_NPC_COUNT][2][3] = {
+    {{-1288.0, 2508.0, 87.05}, {-1288.0, 2520.0, 87.05}},
+    {{-1296.0, 2512.0, 87.05}, {-1294.0, 2524.0, 87.05}},
+    {{-1281.0, 2515.0, 87.05}, {-1281.0, 2530.0, 87.05}},
+    {{-1300.0, 2516.0, 87.05}, {-1284.0, 2516.0, 87.05}},
+    {{-1286.0, 2528.0, 87.05}, {-1298.0, 2528.0, 87.05}},
+    {{-1292.0, 2504.0, 87.05}, {-1286.0, 2504.0, 87.05}}
 };
 
-new const gTrainRecordings[MAX_TRAINS][] = {
-    "TRAIN_UNITY_TO_MARKET",
-    "TRAIN_MARKET_TO_CRANBERRY",
-    "TRAIN_CRANBERRY_TO_YELLOW_BELL",
-    "TRAIN_YELLOW_BELL_TO_LINDEN",
-    "TRAIN_LINDEN_TO_UNITY"
-};
-
-new gTrainNPC[MAX_TRAINS];
-new gTrainVehicle[MAX_TRAINS];
-new gTrainCycle[MAX_TRAINS];
-new gTrainStarted[MAX_TRAINS];
+new gNpcs[TEST_NPC_COUNT];
+new gNpcSpawned[TEST_NPC_COUNT];
+new gNpcStarted[TEST_NPC_COUNT];
+new gNpcWaypoint[TEST_NPC_COUNT];
 new gNpcCount = 0;
+new gNpcSpawnedCount = 0;
 
 // ---- players ---------------------------------------------------------------
 
-new gPlayerMode[MAX_PLAYERS];
 new gPlayerCount = 0;
 
 // ---- helpers ---------------------------------------------------------------
 
-stock GetTrainIndexByNPC(npcid)
+stock GetNpcIndex(npcid)
 {
-    for (new i = 0; i < MAX_TRAINS; i++)
+    for (new i = 0; i < TEST_NPC_COUNT; i++)
     {
-        if (gTrainNPC[i] == npcid)
+        if (gNpcs[i] == npcid)
             return i;
     }
     return -1;
 }
 
-stock SetPlayerMode(playerid, mode)
+stock MoveNpcToWaypoint(npcid, idx)
 {
-    if (mode < 0 || mode >= MODE_COUNT)
-        return 0;
-    gPlayerMode[playerid] = mode;
-    SetSpawnInfo(playerid, 0, 0,
-        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2], gSpawnPos[mode][3],
-        WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
-    SpawnPlayer(playerid);
-    printf(LOG_TAG "mode selected: player=%d mode=%d (%s)", playerid, mode, gModeNames[mode]);
+    new wp = gNpcWaypoint[idx];
+    new Float:x = gNpcWaypoints[idx][wp][0];
+    new Float:y = gNpcWaypoints[idx][wp][1];
+    new Float:z = gNpcWaypoints[idx][wp][2];
+    switch (idx % 3)
+    {
+        case 0:
+            NPC_Move(npcid, x, y, z, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+        case 1:
+            NPC_Move(npcid, x, y, z, NPC_MOVE_TYPE_JOG, NPC_MOVE_SPEED_AUTO, 0.3);
+        case 2:
+            NPC_Move(npcid, x, y, z, NPC_MOVE_TYPE_SPRINT, NPC_MOVE_SPEED_AUTO, 0.3);
+    }
+    printf(LOG_TAG "NPC %d move to wp=%d (%.1f,%.1f,%.1f)", idx, wp, x, y, z);
     return 1;
-}
-
-stock SendModeList(playerid)
-{
-    SendClientMessage(playerid, 0xFFFFFFFF, "Type /mode <0-3> to change mode:");
-    SendClientMessage(playerid, 0xFFFFFFFF, "0 = Vehicle Playground (Red County)");
-    SendClientMessage(playerid, 0xFFFFFFFF, "1 = NPC Showcase (Unity Station: actors + NPC trains)");
-    SendClientMessage(playerid, 0xFFFFFFFF, "2 = Deathmatch (Grove Street)");
-    SendClientMessage(playerid, 0xFFFFFFFF, "3 = Free Roam (Grove Street)");
 }
 
 // ---- gamemode callbacks ----------------------------------------------------
@@ -186,87 +110,64 @@ public OnGameModeInit()
     print(LOG_TAG "OnGameModeInit: start");
     SetGameModeText("GTASA SA-MP Test");
 
-    for (new m = 0; m < MODE_COUNT; m++)
-    {
-        AddPlayerClass(0, gSpawnPos[m][0], gSpawnPos[m][1], gSpawnPos[m][2], gSpawnPos[m][3],
-            WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
-    }
+    AddPlayerClass(0, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2], gSpawnPos[3],
+        WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
 
-    // static vehicles
-    gVehicleCount = 0;
-    for (new i = 0; i < sizeof(gVehModel); i++)
+    // two static cars
+    gCarCount = 0;
+    for (new i = 0; i < TEST_CAR_COUNT; i++)
     {
-        gVehicles[gVehicleCount] = AddStaticVehicleEx(gVehModel[i],
-            gVehPos[i][0], gVehPos[i][1], gVehPos[i][2], gVehPos[i][3],
-            gVehColours[i][0], gVehColours[i][1], -1);
-        if (gVehicles[gVehicleCount] != INVALID_VEHICLE_ID)
-            gVehicleCount++;
-        else
-            printf(LOG_TAG "vehicle %d (model %d) failed to spawn", i, gVehModel[i]);
-    }
-    printf(LOG_TAG "vehicles created: %d of %d", gVehicleCount, sizeof(gVehModel));
-
-    // actors
-    gActorCount = 0;
-    for (new i = 0; i < TEST_ACTOR_COUNT; i++)
-    {
-        gActors[i] = CreateActor(gActorSkin[i], gActorPos[i][0], gActorPos[i][1], gActorPos[i][2], gActorPos[i][3]);
-        if (gActors[i] != INVALID_ACTOR_ID)
+        gCars[gCarCount] = AddStaticVehicleEx(gCarModel[i],
+            gCarPos[i][0], gCarPos[i][1], gCarPos[i][2], gCarPos[i][3],
+            gCarColours[i][0], gCarColours[i][1], -1);
+        if (gCars[gCarCount] != INVALID_VEHICLE_ID)
         {
-            ApplyActorAnimation(gActors[i], "PED", "IDLE_STANCE", 4.1, true, true, true, true, 1000);
-            gActorCount++;
+            printf(LOG_TAG "car %d created: model=%d vehicle=%d pos=%.1f,%.1f,%.1f",
+                gCarCount, gCarModel[i], gCars[gCarCount], gCarPos[i][0], gCarPos[i][1], gCarPos[i][2]);
+            gCarCount++;
         }
         else
-        {
-            printf(LOG_TAG "actor %d (skin %d) failed to create", i, gActorSkin[i]);
-        }
+            printf(LOG_TAG "car %d (model %d) failed to spawn", i, gCarModel[i]);
     }
-    printf(LOG_TAG "actors created: %d of %d", gActorCount, TEST_ACTOR_COUNT);
+    printf(LOG_TAG "vehicles created: %d of %d", gCarCount, TEST_CAR_COUNT);
 
-    // trains: one vehicle + one NPC driver each
+    // walking NPCs
     gNpcCount = 0;
-    for (new i = 0; i < MAX_TRAINS; i++)
+    gNpcSpawnedCount = 0;
+    for (new i = 0; i < TEST_NPC_COUNT; i++)
     {
-        gTrainVehicle[i] = AddStaticVehicleEx(TRAIN_MODEL,
-            gVehPos[20 + i][0], gVehPos[20 + i][1], gVehPos[20 + i][2], gVehPos[20 + i][3],
-            -1, -1, -1);
-        gTrainNPC[i] = NPC_Create(gTrainNames[i]);
-        gTrainCycle[i] = 0;
-        gTrainStarted[i] = 0;
-        if (gTrainNPC[i] != INVALID_NPC_ID)
+        gNpcs[i] = NPC_Create(gNpcNames[i]);
+        gNpcSpawned[i] = 0;
+        gNpcStarted[i] = 0;
+        gNpcWaypoint[i] = 0;
+        if (gNpcs[i] != INVALID_NPC_ID)
         {
             gNpcCount++;
-            printf(LOG_TAG "train NPC %d created: name=%s npc=%d vehicle=%d", i, gTrainNames[i], gTrainNPC[i], gTrainVehicle[i]);
+            printf(LOG_TAG "NPC %d created: name=%s npc=%d skin=%d", i, gNpcNames[i], gNpcs[i], gNpcSkin[i]);
         }
         else
-        {
-            printf(LOG_TAG "train NPC %d (%s) failed to create", i, gTrainNames[i]);
-        }
+            printf(LOG_TAG "NPC %d (%s) failed to create", i, gNpcNames[i]);
     }
-    printf(LOG_TAG "npc trains created: %d of %d", gNpcCount, MAX_TRAINS);
+    printf(LOG_TAG "NPCs created: %d of %d", gNpcCount, TEST_NPC_COUNT);
 
+    SetTimer("SampNpcPatrol", 1000, true);
     SetTimer("SampStatusLog", 30000, true);
-    printf(LOG_TAG "OnGameModeInit: done (vehicles=%d actors=%d npcs=%d)", gVehicleCount, gActorCount, gNpcCount);
+    printf(LOG_TAG "OnGameModeInit: done (vehicles=%d npcs=%d)", gCarCount, gNpcCount);
     return 1;
 }
 
 public OnGameModeExit()
 {
     print(LOG_TAG "OnGameModeExit");
-    for (new i = 0; i < gActorCount; i++)
+    for (new i = 0; i < TEST_NPC_COUNT; i++)
     {
-        if (gActors[i] != INVALID_ACTOR_ID)
-            DestroyActor(gActors[i]);
+        if (gNpcs[i] != INVALID_NPC_ID && NPC_IsValid(gNpcs[i]))
+            NPC_Destroy(gNpcs[i]);
     }
-    for (new i = 0; i < MAX_TRAINS; i++)
+    for (new i = 0; i < gCarCount; i++)
     {
-        if (gTrainNPC[i] != INVALID_NPC_ID && NPC_IsValid(gTrainNPC[i]))
-            NPC_Destroy(gTrainNPC[i]);
-    }
-    for (new i = 0; i < gVehicleCount; i++)
-    {
-        if (gVehicles[i] != INVALID_VEHICLE_ID)
-            DestroyVehicle(gVehicles[i]);
+        if (gCars[i] != INVALID_VEHICLE_ID)
+            DestroyVehicle(gCars[i]);
     }
     return 1;
 }
@@ -274,7 +175,25 @@ public OnGameModeExit()
 forward SampStatusLog();
 public SampStatusLog()
 {
-    printf(LOG_TAG "status: players=%d vehicles=%d actors=%d npcs=%d", gPlayerCount, gVehicleCount, gActorCount, gNpcCount);
+    printf(LOG_TAG "status: players=%d vehicles=%d npcs=%d spawned_npcs=%d",
+        gPlayerCount, gCarCount, gNpcCount, gNpcSpawnedCount);
+    return 1;
+}
+
+forward SampNpcPatrol();
+public SampNpcPatrol()
+{
+    for (new i = 0; i < gNpcCount; i++)
+    {
+        if (!gNpcStarted[i])
+            continue;
+        if (!NPC_IsValid(gNpcs[i]))
+            continue;
+        if (NPC_IsMoving(gNpcs[i]))
+            continue;
+        gNpcWaypoint[i] = (gNpcWaypoint[i] + 1) % 2;
+        MoveNpcToWaypoint(gNpcs[i], i);
+    }
     return 1;
 }
 
@@ -283,12 +202,11 @@ public OnPlayerConnect(playerid)
     new name[MAX_PLAYER_NAME + 1];
     GetPlayerName(playerid, name, sizeof(name));
     gPlayerCount++;
-    gPlayerMode[playerid] = MODE_VEHICLES;
     printf(LOG_TAG "OnPlayerConnect: player=%d name='%s' players=%d", playerid, name, gPlayerCount);
 
     SendClientMessage(playerid, 0xFFD700FF, "Welcome to the GTASA SA-MP test server!");
-    SendClientMessage(playerid, 0xFFFFFFFF, "Pick a class in class selection to choose a mode, or type /mode <0-3> after spawning.");
-    SendModeList(playerid);
+    SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars (Infernus, Elegy) and 6 walking NPCs.");
+    SendClientMessage(playerid, 0xFFFFFFFF, "/pos = show your coordinates, /help = commands.");
     SetPlayerColor(playerid, 0x33AA33FF);
     return 1;
 }
@@ -304,68 +222,37 @@ public OnPlayerDisconnect(playerid, reason)
 
 public OnPlayerRequestClass(playerid, classid)
 {
-    new mode = classid;
-    if (mode < 0 || mode >= MODE_COUNT)
-        mode = 0;
-    gPlayerMode[playerid] = mode;
     SetSpawnInfo(playerid, 0, 0,
-        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2], gSpawnPos[mode][3],
+        gSpawnPos[0], gSpawnPos[1], gSpawnPos[2], gSpawnPos[3],
         WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
-    SetPlayerPos(playerid, gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
-    SetPlayerFacingAngle(playerid, gSpawnPos[mode][3]);
-    SetPlayerCameraPos(playerid, gSpawnPos[mode][0] + 6.0, gSpawnPos[mode][1] + 6.0, gSpawnPos[mode][2] + 4.0);
-    SetPlayerCameraLookAt(playerid, gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
-    GameTextForPlayer(playerid, gModeNames[mode], 3000, 3);
-    printf(LOG_TAG "OnPlayerRequestClass: player=%d classid=%d mode=%d (%s)", playerid, classid, mode, gModeNames[mode]);
+    SetPlayerPos(playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
+    SetPlayerFacingAngle(playerid, gSpawnPos[3]);
+    SetPlayerCameraPos(playerid, gSpawnPos[0] + 6.0, gSpawnPos[1] + 6.0, gSpawnPos[2] + 4.0);
+    SetPlayerCameraLookAt(playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
+    GameTextForPlayer(playerid, "GTASA SA-MP Test", 3000, 3);
+    printf(LOG_TAG "OnPlayerRequestClass: player=%d classid=%d", playerid, classid);
     return 1;
 }
 
 public OnPlayerRequestSpawn(playerid)
 {
-    printf(LOG_TAG "OnPlayerRequestSpawn: player=%d mode=%d", playerid, gPlayerMode[playerid]);
+    printf(LOG_TAG "OnPlayerRequestSpawn: player=%d", playerid);
     return 1;
 }
 
 public OnPlayerSpawn(playerid)
 {
-    new mode = gPlayerMode[playerid];
-    if (mode < 0 || mode >= MODE_COUNT)
-        mode = 0;
-
-    SetPlayerPos(playerid, gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
-    SetPlayerFacingAngle(playerid, gSpawnPos[mode][3]);
+    SetPlayerPos(playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
+    SetPlayerFacingAngle(playerid, gSpawnPos[3]);
     SetPlayerHealth(playerid, 100.0);
     SetPlayerArmour(playerid, 0.0);
     SetCameraBehindPlayer(playerid);
     ResetPlayerWeapons(playerid);
     GivePlayerWeapon(playerid, WEAPON_FIST, 0);
+    GivePlayerWeapon(playerid, WEAPON_COLT45, 200);
 
-    switch (mode)
-    {
-        case MODE_VEHICLES:
-        {
-            GivePlayerWeapon(playerid, WEAPON_COLT45, 200);
-        }
-        case MODE_NPC:
-        {
-            GivePlayerWeapon(playerid, WEAPON_COLT45, 200);
-        }
-        case MODE_DM:
-        {
-            GivePlayerWeapon(playerid, WEAPON_AK47, 300);
-            GivePlayerWeapon(playerid, WEAPON_DEAGLE, 100);
-            GivePlayerWeapon(playerid, WEAPON_KATANA, 1);
-        }
-        case MODE_FREEROAM:
-        {
-            GivePlayerWeapon(playerid, WEAPON_MP5, 200);
-            GivePlayerWeapon(playerid, WEAPON_SHOTGUN, 100);
-        }
-    }
-
-    SendClientMessage(playerid, 0xFFD700FF, "Mode: %s", gModeNames[mode]);
-    printf(LOG_TAG "OnPlayerSpawn: player=%d mode=%d (%s) pos=%.2f,%.2f,%.2f", playerid, mode, gModeNames[mode],
-        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
+    SendClientMessage(playerid, 0xFFD700FF, "Test scene: 2 cars (Infernus, Elegy) and 6 walking NPCs.");
+    printf(LOG_TAG "OnPlayerSpawn: player=%d pos=%.2f,%.2f,%.2f", playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
     return 1;
 }
 
@@ -391,13 +278,10 @@ public RespawnPlayer(playerid)
 {
     if (!IsPlayerConnected(playerid))
         return 0;
-    new mode = gPlayerMode[playerid];
-    if (mode < 0 || mode >= MODE_COUNT)
-        mode = 0;
-    printf(LOG_TAG "RespawnPlayer: player=%d mode=%d (%s) pos=%.2f,%.2f,%.2f", playerid, mode, gModeNames[mode],
-        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2]);
+    printf(LOG_TAG "RespawnPlayer: player=%d pos=%.2f,%.2f,%.2f", playerid,
+        gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
     SetSpawnInfo(playerid, 0, 0,
-        gSpawnPos[mode][0], gSpawnPos[mode][1], gSpawnPos[mode][2], gSpawnPos[mode][3],
+        gSpawnPos[0], gSpawnPos[1], gSpawnPos[2], gSpawnPos[3],
         WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
     SpawnPlayer(playerid);
     return 1;
@@ -432,18 +316,9 @@ public OnPlayerCommandText(playerid, cmdtext[])
 {
     printf(LOG_TAG "OnPlayerCommandText: player=%d text='%s'", playerid, cmdtext);
 
-    if (strcmp(cmdtext, "/mode 0", true) == 0 || strcmp(cmdtext, "/vehicles", true) == 0)
-        return SetPlayerMode(playerid, MODE_VEHICLES);
-    if (strcmp(cmdtext, "/mode 1", true) == 0 || strcmp(cmdtext, "/npc", true) == 0)
-        return SetPlayerMode(playerid, MODE_NPC);
-    if (strcmp(cmdtext, "/mode 2", true) == 0 || strcmp(cmdtext, "/dm", true) == 0)
-        return SetPlayerMode(playerid, MODE_DM);
-    if (strcmp(cmdtext, "/mode 3", true) == 0 || strcmp(cmdtext, "/freeroam", true) == 0)
-        return SetPlayerMode(playerid, MODE_FREEROAM);
-
     if (strcmp(cmdtext, "/help", true) == 0)
     {
-        SendModeList(playerid);
+        SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars (Infernus, Elegy) and 6 walking NPCs.");
         SendClientMessage(playerid, 0xFFFFFFFF, "/pos = show your coordinates in chat and the server log");
         return 1;
     }
@@ -451,73 +326,58 @@ public OnPlayerCommandText(playerid, cmdtext[])
     {
         new Float:x, Float:y, Float:z;
         GetPlayerPos(playerid, x, y, z);
-        printf(LOG_TAG "position: player=%d mode=%d x=%.3f y=%.3f z=%.3f", playerid, gPlayerMode[playerid], x, y, z);
+        printf(LOG_TAG "position: player=%d x=%.3f y=%.3f z=%.3f", playerid, x, y, z);
         SendClientMessage(playerid, 0xFFD700FF, "Position: %.3f, %.3f, %.3f", x, y, z);
         return 1;
     }
     return 0;
 }
 
-// ---- NPC train callbacks ---------------------------------------------------
+// ---- NPC callbacks ---------------------------------------------------------
 
 public OnNPCCreate(npcid)
 {
     printf(LOG_TAG "OnNPCCreate: npc=%d", npcid);
-    SetTimerEx("TrainSpawnNPC", 100, false, "i", npcid);
+    SetTimerEx("NpcSpawn", 100, false, "i", npcid);
     return 1;
 }
 
-forward TrainSpawnNPC(npcid);
-public TrainSpawnNPC(npcid)
+forward NpcSpawn(npcid);
+public NpcSpawn(npcid)
 {
-    new idx = GetTrainIndexByNPC(npcid);
+    new idx = GetNpcIndex(npcid);
     if (idx == -1)
         return 0;
-    NPC_SetPos(npcid, gVehPos[20 + idx][0], gVehPos[20 + idx][1], gVehPos[20 + idx][2]);
-    NPC_SetFacingAngle(npcid, gVehPos[20 + idx][3]);
-    NPC_SetSkin(npcid, TRAIN_NPC_SKIN);
+    NPC_SetPos(npcid, gNpcWaypoints[idx][0][0], gNpcWaypoints[idx][0][1], gNpcWaypoints[idx][0][2]);
+    NPC_SetFacingAngle(npcid, 0.0);
+    NPC_SetSkin(npcid, gNpcSkin[idx]);
     NPC_Spawn(npcid);
-    printf(LOG_TAG "TrainSpawnNPC: npc=%d train=%d", npcid, idx);
+    printf(LOG_TAG "NpcSpawn: npc=%d idx=%d", npcid, idx);
     return 1;
 }
 
 public OnNPCSpawn(npcid)
 {
-    new idx = GetTrainIndexByNPC(npcid);
+    new idx = GetNpcIndex(npcid);
     if (idx == -1)
         return 1;
-    if (gTrainVehicle[idx] != INVALID_VEHICLE_ID)
-        NPC_PutInVehicle(npcid, gTrainVehicle[idx], 0);
+    gNpcSpawned[idx] = 1;
+    gNpcSpawnedCount++;
     SetPlayerColor(npcid, 0xFF6347FF);
-    SetTimerEx("TrainStartPlayback", 1000, false, "i", npcid);
-    printf(LOG_TAG "OnNPCSpawn: npc=%d train=%d vehicle=%d", npcid, idx, gTrainVehicle[idx]);
+    SetTimerEx("NpcStart", 500, false, "i", npcid);
+    printf(LOG_TAG "OnNPCSpawn: npc=%d idx=%d", npcid, idx);
     return 1;
 }
 
-forward TrainStartPlayback(npcid);
-public TrainStartPlayback(npcid)
+forward NpcStart(npcid);
+public NpcStart(npcid)
 {
-    new idx = GetTrainIndexByNPC(npcid);
-    if (idx == -1 || gTrainStarted[idx])
+    new idx = GetNpcIndex(npcid);
+    if (idx == -1 || gNpcStarted[idx])
         return 0;
-    NPC_StartPlayback(npcid, gTrainRecordings[idx], false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    gTrainCycle[idx] = 1;
-    gTrainStarted[idx] = 1;
-    printf(LOG_TAG "TrainStartPlayback: npc=%d train=%d recording=%s", npcid, idx, gTrainRecordings[idx]);
-    return 1;
-}
-
-public OnNPCPlaybackEnd(npcid, recordid)
-{
-    new idx = GetTrainIndexByNPC(npcid);
-    if (idx == -1)
-        return 1;
-    if (gTrainCycle[idx] >= MAX_TRAINS)
-        gTrainCycle[idx] = 0;
-    new recordingIdx = (idx + gTrainCycle[idx]) % MAX_TRAINS;
-    NPC_StartPlayback(npcid, gTrainRecordings[recordingIdx], false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    printf(LOG_TAG "OnNPCPlaybackEnd: npc=%d train=%d recordid=%d next=%s", npcid, idx, recordid,
-        gTrainRecordings[recordingIdx]);
-    gTrainCycle[idx]++;
+    gNpcStarted[idx] = 1;
+    gNpcWaypoint[idx] = 1;
+    MoveNpcToWaypoint(npcid, idx);
+    printf(LOG_TAG "NpcStart: npc=%d idx=%d", npcid, idx);
     return 1;
 }

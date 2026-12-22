@@ -82,7 +82,7 @@ jobs:
             echo "port=7777"
             echo "server_name=GTASA port SA-MP test server"
             echo "password=none"
-            echo "gamemode=samp_test (0 Vehicle Playground, 1 NPC Showcase, 2 Deathmatch, 3 Free Roam)"
+            echo "gamemode=samp_test (2 cars: Infernus and Elegy, 6 walking NPCs)"
             echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "runtime_minutes=${{ inputs.duration_minutes }}"
             echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

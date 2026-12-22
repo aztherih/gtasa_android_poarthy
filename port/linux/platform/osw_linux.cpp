@@ -283,6 +283,19 @@ static void SampApplySkin(CPlayerPed *ped, int skin)
         // Model 0 is the CJ player skeleton. Its visible skinned model is built
         // from player.img clothes by CClothes. The single-player script runs
         // COMMAND_BUILD_PLAYER_MODEL after creating the ped; do the same here.
+        // The new ped has no clothes set, so give CJ his starting outfit first.
+        if (ped->GetPlayerData() != NULL && ped->GetPlayerData()->m_pClothes != NULL)
+        {
+            CPedClothesDesc *clothes = ped->GetPlayerData()->m_pClothes;
+            if (clothes->GetModel(CLOTHES_SHIRT) == 0 && clothes->GetModel(CLOTHES_TROUSERS) == 0 &&
+                clothes->GetModel(CLOTHES_SHOES) == 0)
+            {
+                clothes->SetTextureAndModel("vest", "vest", CLOTHES_TEX_SHIRT);
+                clothes->SetTextureAndModel("player_face", "head", CLOTHES_TEX_HEAD);
+                clothes->SetTextureAndModel("jeansdenim", "jeans", CLOTHES_TEX_TROUSERS);
+                clothes->SetTextureAndModel("sneakerbincblk", "sneaker", CLOTHES_TEX_SHOES);
+            }
+        }
         CClothes::RebuildPlayer(ped, false);
         snprintf(line, sizeof(line), "skin 0: rebuilt CJ clothes model (model=%d rw=%p)", (int)ped->m_nModelIndex,
                  (void *)ped->GetRwObject());
