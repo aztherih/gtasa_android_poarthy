@@ -1,0 +1,215 @@
+# SA-MP / open.mp client on the Android port — feasibility study
+
+Date: 2026-12-21
+Branch: `samp-client` (from `crash-diagnostics` at `dfc082e2f`)
+Status: research only. No client code and no CI build were started in this step.
+
+## 1. Verdict
+
+**Yes, a native arm64 SA-MP/open.mp client can be built for this port, but it is a new
+multiplayer subsystem, not a plugin that can be dropped in.**
+
+What is feasible now:
+
+- The port is a full source build of the PC GTA San Andreas 1.0 decompilation. We can add
+  network code, game hooks, HUD/input and launcher screens directly to the arm64 build.
+- open.mp is open source (`openmultiplayer/open.mp`, MPL-2.0) and its
+  `Shared/NetCode/` headers document the server-side RPC/packet wire format. Its Linux
+  server can be run headless for tests.
+- `openmultiplayer/RakNet` is the RakNet 2.52 fork used by open.mp. A client build
+  (`-DOPENMP_CLIENT_BUILD=ON`) was added in December 2026 and is POSIX-capable. It can be
+  the transport layer for an Android arm64 client.
+- `bssth/opensamp` is a clean-room, GPL-3.0 SA-MP 0.3.7 client (early alpha). Its
+  protocol/bridge code is a usable reference or, after porting off Windows, a source under
+  the same GPL family as this repository (GPL-3.0-or-later). Its game hooks target the x86
+  Windows executable and are not reusable here.
+
+What is **not** available:
+
+- There is no SA-MP or open.mp client binary for arm64 Android that can run in this port.
+  `samp.dll` and `omp-client.dll` are x86 Windows DLLs. The open.mp client source is not
+  public; `omp-ipa-base` is only a bare GTA SA iOS app template (Flutter/RockstarMobile).
+- `.asi` / `samp.dll` / `omp-client.dll` cannot be loaded: the port is arm64, has no
+  Windows compatibility layer, and only loads arm64 ELF plugins.
+- Other Android SA-MP clients (`kuzia15/SAMP-Mobile` and similar) hook Rockstar's mobile
+  `libGTASA.so` with ShadowHook/GlossHook, carry no OSI license, and per open.mp's blog
+  the older SA-MP Android clients used leaked code. They are not reusable.
+
+The real work is in the client game logic: entity sync, interpolation, rendering, UI and
+input. The network handshake and protocol are the smaller and better-documented part.
+
+## 2. What this repository already gives us
+
+| Area | Current state | What it means for SA-MP |
+| --- | --- | --- |
+| Game code | `src/Game` is the full matching PC 1.0 decompilation; Android compiles it from source (`port/android/game/CMakeLists.txt`) with `GTA_PORT`, `PLATFORM_LINUX`, `NONMATCHING`, `GTA_FIXES`. | We can modify game loop, entity creation, rendering and input with real source, not binary hooks. |
+| Android shell | `port/android/app/src/main/cpp/main.c` starts `gtasa_main`; Java `GameActivity` (extends `SDLActivity`) overlays `TouchControlsView` and FPS text; `GateActivity` is the launcher. | We can add chat input, scoreboard, dialogs and server-browser screens in Java, plus native in-world/HUD rendering. |
+| Networking | `src/Game/Network/NetworkPC.cpp` is excluded in `port/linux/platform-units.cmake` ("Winsock, never used"). No socket code is linked into the game today. | A new POSIX-socket/RakNet subsystem is needed. Do not revive `NetworkPC`; add a separate module. |
+| Manifest | `port/android/app/src/main/AndroidManifest.xml` has `MANAGE_EXTERNAL_STORAGE` and `READ_EXTERNAL_STORAGE` only. **No `INTERNET` permission.** | Without `android.permission.INTERNET` Android blocks socket creation. This is a required APK change before any network test. |
+| Symbols | The shipped `26.1.6` APK's `libmain.so` was inspected: **21,509 dynamic symbols** are exported, including `CGame`, `CPed`, `CPlayerPed`, `CVehicle` methods. | Arm64 plugins can call game symbols via `dlsym`, and the existing loader (`PortAsiLoaderInitialise`, `port/linux/platform/asi_loader.cpp`) already loads arm64 `.so`/ELF `.asi` files from the game folder and `plugins/`. |
+| Renderer | RWMBR GL ES 2 backend only (no Vulkan compiled on Android). | Textdraws, nametags, chat/HUD can use the existing `CFont`/`CSprite2d` and `Render2dStuff` path, or a vendored GL ES 2 UI renderer (e.g. ImGui, MIT). |
+| Input | SDL2's Android activity already contains the soft-keyboard/text-input path (`SDLActivity` `ShowTextInputTask` / `SDLInputConnection`). Touch overlay is a Java `View`. | Chat input can use a Java `EditText` (IME) or SDL text input; touch-only buttons like Enter/chat can be added to the existing layout. |
+| Loop hooks | `port/linux/platform/osw_linux.cpp` runs `gtasa_main`; `src/Game/Core/Main.cpp` calls `CGame::Process()` and draws `CHud::Draw()`, `CMessages::Display()`, `Render2dStuffAfterFade()`. | Per-frame client tick can go in/around `CGame::Process()`, and 2D drawing in `Render2dStuff*()`. Guard edits with `GTA_PORT` so the matching PC build is untouched. |
+| Builds | `.github/workflows/android.yml` builds the signed arm64 APK on GitHub Actions (needs `SIGNING_*` secrets; falls back to the checked-in sideload key only if using Gradle directly). | Use a public fork and adjust signing for CI. No local builds are needed. |
+| World systems | `CPools::ms_pPedPool` / `ms_pVehiclePool`, `CPed`, `CPlayerPed`, `CVehicle`, `CPopulation`, `CWorld`, `CPad`, `TheCamera`, `CHud`, `CMessages`, `CCamera`, `C3dMarkers`, `CPickups`, `CRadar` are all present in source. | Remote peds/vehicles/objects and sync can be driven with the game's own pool and streaming APIs. |
+
+### 2.1 Data supplied by the user
+
+- `/storage/emulated/0/GTASA.z2p` is a GTA SA 1.0 data folder (not the `GTA-SA` default name).
+  It contains a `SAMP/` folder with SA-MP 0.3.7 data: `SAMP.img` (47 MB), `SAMPCOL.img`
+  (3.3 MB), `SAMP.ide`, `SAMP.ipl`, `samaps.txd`, `blanktex.txd`, `custom.img`.
+  `data/gta.dat` and `data/default.dat` do **not** reference these files, so the client
+  must mount `SAMP/` itself (IDE/IPL/COL/IMG/TXD) if SA-MP objects and GUI sprites are needed.
+- `/storage/emulated/0/Download/ADM/GTA-SA-OMP.rar` is a Windows GTA SA 1.0 + modloader +
+  `omp-launcher.exe` + CEF package. It has no `samp.dll` / `omp-client.dll`; the launcher
+  downloads the Windows x86 `omp-client.dll` from `assets.open.mp` at runtime (the
+  launcher's `api.open.mp/launcher` response names the download). It is useful as a
+  reference for the Windows setup and server list, not as client code.
+- The offline data contains `gta_sa.exe` and x86 DLLs (`dinput8.DLL`, etc.). None of those
+  can be loaded by this arm64 port.
+
+## 3. Upstreams reviewed
+
+| Repository | What it is | Reusable for us? |
+| --- | --- | --- |
+| `openmultiplayer/open.mp` | Open-source SA-MP-compatible server (MPL-2.0). `Shared/NetCode/` has about 92 packet/RPC structures (85 RPC IDs, 7 packet IDs) with read/write bitstream code. Latest release `v1.6.7.3218` has Linux x86 tarballs; server accepts SA-MP 0.3.7 clients. | Protocol reference; test server for CI. Not a client. |
+| `openmultiplayer/RakNet` | Modified RakNet 2.52 used by open.mp, with SA-MP datagram handling, encryption and auth helpers. December 2026 commits added a client build (`-DOPENMP_CLIENT_BUILD=ON`) with POSIX `Threads::Threads`. | Best candidate for the transport layer on Android/arm64, after a small port/test. |
+| `openmultiplayer/launcher` | Tauri/React Windows launcher. Server list: `GET https://api.open.mp/servers/full`; UDP SA-MP query packets (`i`, `c`, `r`, `p`); injects x86 `samp.dll` / `omp-client.dll` with Win32 APIs. | Reference for server query/API and UX; no client logic; Windows-only injection. |
+| `bssth/opensamp` | Clean-room GPL-3.0 SA-MP 0.3.7 client, early alpha, Windows x86 + D3D9 + ImGui. Has handshake, chat, dialogs, RPC handlers and 20 Hz on-foot sync; vehicle driver path partial; passengers/unoccupied/trailers missing. Its `sampraknet_bridge.cpp` is ~3,200 lines with Win32 pieces, but the RPC handlers are a good protocol map. | Protocol layer/RPC logic can be ported under GPL-3.0 (compatible with this repo); GTA x86 hooks and Win32 UI are not reusable. |
+| `openmultiplayer/omp-ipa-base` | Bare GTA SA iOS app template (Flutter + RockstarMobile framework), no open.mp client code. | No. |
+| `kuzia15/SAMP-Mobile` (branches `GTA-2.10`, `GTA-2.11`) | Android arm64 SA-MP 2.x client source; hooks Rockstar's mobile GTA SA with ShadowHook/GlossHook; has its own netcode, pools, ImGui GUI, vendored RakNet. No OSI license ("educational and research purposes only"). | Not reusable: different binary, no clear license, and provenance concerns (open.mp's 2021 blog says the older SA-MP Android app used stolen source). Useful only as a feature checklist. |
+| `SA-MP-Android/App` | README/assets only. | No. |
+| `omp-client.dll` (open.mp client) | Closed-source x86 Windows client, downloaded by the launcher; a private decompilation project exists but is not public. | No (no arm64 source). |
+
+## 4. Architecture that fits this port
+
+Put the new client in a port-only module (for example `port/linux/platform/samp/`, compiled
+into `libmain.so` by `port/android/game/CMakeLists.txt`) and add only guarded hooks to
+`src/Game` where necessary. This keeps the PC matching build unchanged.
+
+1. **Transport and protocol**
+   - Build `openmultiplayer/RakNet` (or a GPL-compatible `sampraknet` copy) for arm64
+     Android with `OPENMP_CLIENT_BUILD=ON`; replace any remaining Win32 bits with POSIX
+     sockets/condition variables.
+   - Implement SA-MP 0.3.7-compatible handshake (challenge/response, `RPC_ClientJoin`,
+     `RPC_ServerJoin`, `RPC_InitGame`) using `Shared/NetCode` structures as the reference.
+   - Keep a small UART/loopback test client for Linux CI so protocol tests run without an
+     Android device.
+
+2. **Game state and sync**
+   - Create remote entities with the game's pools and classes: `CPed` /
+     `CPopulation::AddPed` and vehicle creation paths, tracking them by SA-MP player/vehicle
+     ID with interpolation between sync packets.
+   - Tick from `CGame::Process()` / the port main loop; send on-foot, aim, vehicle,
+     passenger, unoccupied, trailer and bullet sync at the server's rates.
+   - Bridge local player state through `FindPlayerPed()` / `CPlayerInfo`, camera through
+     `TheCamera`, and map/radar through `CRadar`/`C3dMarkers`/`CPickups`.
+   - Handle interior/world/time/weather resets, checkpoints, race checkpoints, pickups,
+     attached objects, text labels, 3D labels and textdraws.
+
+3. **UI and input**
+   - Java layer (`GateActivity`): server browser using `HttpURLConnection` against
+     `https://api.open.mp/servers/full`, connect dialog with nickname/password/IP:port,
+     recent/favorite servers.
+   - In-game Java overlay (`GameActivity`): chat input (`EditText`/IME), scoreboard (TAB),
+     SA-MP dialogs, class selection list, connection/loading screens, chat history.
+   - Native 2D rendering in `Render2dStuff*()` (or vendored ImGui on GL ES 2) for
+     textdraws, 3D labels, nametags and HUD elements. The GL ES 2 renderer is already the
+     only Android renderer, so use its draw path rather than adding a new graphics API.
+   - Add `INTERNET` (and optionally `ACCESS_NETWORK_STATE`) to `AndroidManifest.xml`.
+
+4. **Server assets and advanced features**
+   - Mount the user's `SAMP/` folder: add `SAMP.ide`, `SAMP.ipl`, `SAMP.img`,
+     `SAMPCOL.img`, `samaps.txd`, `blanktex.txd` to the game's data/streaming lists, or use
+     a dedicated loader. Do not commit any game/SAMP assets.
+   - Later phases: audio streams (`RPC_PlayAudioStream` with minimp3/libvorbis over HTTP(S)),
+     custom models/DLC caching, gangzones/menus, textdraw click RPCs, server browser
+     paging/extra info, reconnect/timeout behavior.
+
+## 5. Feature scope and rough phasing
+
+"Supports SA-MP features" should be split into testable phases:
+
+- **Phase 0 — Project plumbing and protocol proof (CI only)**
+  - Fork/public repo, adjustable CI signing, add `INTERNET`.
+  - Build RakNet client for arm64 and Linux.
+  - Run open.mp server in a GitHub Actions job; a small Linux test client completes
+    connect → join → init → chat → disconnect against localhost.
+  - Exit criterion: logs prove SA-MP 0.3.7 handshake and `InitGame` against a real open.mp
+    server.
+- **Phase 1 — Minimal playable client**
+  - Android UI: connect screen, chat, dialogs, scoreboard, spawn/class selection.
+  - Local spawn, on-foot sync, remote on-foot players with interpolation, server
+    time/weather/world changes, death/respawn, `/commands`.
+  - Exit criterion: two clients (user + test runner/bot) see each other on a test server.
+- **Phase 2 — Vehicles and combat**
+  - Vehicle sync (driver, passenger, unoccupied, trailers), entering/exiting, vehicle
+    damage/respawn/destroy.
+  - Aim/fire/bullet sync, health/armour/weapons, checkpoints, pickups, animations/skins.
+  - Exit criterion: driving and basic combat stay stable on-device.
+- **Phase 3 — Full SA-MP surface**
+  - Objects, actors, textdraws, 3D labels, gangzones, menus, object edit/attach, map
+    icons, server commands, server info/rules, server browser polish.
+  - Audio streams and custom models/cache as a separate, larger track.
+  - Performance pass for mid-range phones (Adreno 610 is the known target from the
+    Vulkan research).
+
+This is a multi-week, multi-phase project even with strong AI assistance. The protocol is
+well documented, but gameplay integration and device testing dominate the effort.
+
+## 6. Constraints, risks and decisions
+
+- **No local heavy builds.** All APK/protocol builds and server runs go to GitHub Actions
+  on a public repository/fork. Local work stays to edits, git, API queries and light
+  inspection (for example, unzipping the existing APK took seconds and is not a build).
+- **Test server on GitHub Actions.** GitHub-hosted runners have no inbound public ports
+  and are ephemeral. Two usable modes:
+  1. **Self-test inside one job:** start open.mp on `127.0.0.1`, run the Linux protocol
+     client in the same job, collect logs/artifacts. This proves compatibility without
+     exposing anything.
+  2. **Server the user can join via Tailscale:** run open.mp in a workflow and join the
+     runner to a tailnet with `tailscale/github-action` (or a similar step). This needs a
+     **Tailscale auth key** stored as a repository secret (`TS_AUTHKEY`) and a server
+     exposed on the tailnet IP; the job stops when the workflow ends. A public tunnel
+     (Cloudflare/playit/ngrok) would also need credentials.
+- **CI signing on the public repo.** `.github/workflows/android.yml` currently fails
+  without `SIGNING_KEYSTORE_BASE64`; on the public fork either store the existing
+  signing secrets or change the workflow/use `assembleDebug`/sideload key so APKs install
+  over existing builds. This needs care because Android only accepts updates signed with
+  the same key as the installed app.
+- **Protocol/version compatibility.** Target SA-MP 0.3.7 clients first (open.mp accepts
+  them). open.mp-specific extensions (0.3.DL custom models, open.mp auth checks) are
+  server-dependent and should come after the 0.3.7 baseline works.
+- **Licensing.** Use clean-room sources: open.mp headers (MPL-2.0) for protocol
+  structures and openmultiplayer/RakNet or GPL-compatible sampraknet. Avoid unlicensed
+  mobile client code and closed binaries. This repository is GPL-3.0-or-later, so
+  GPL-2.0-or-later RakNet code is compatible when its notices and the GPL election are kept.
+- **Game data.** The user supplies GTA SA 1.0 data and SA-MP assets. The APK must ship
+  none of them.
+- **Performance and stability.** Many players, vehicles, textdraws and custom models are
+  heavy on phone GPUs/CPUs; streaming and culling are needed. The port has a crash
+  reporter and `port.log`; keep them working.
+- **Input and UI.** Phone keyboards, touch controls and SA-MP's dense UI must be designed
+  for touch; desktop-style SA-MP dialogs and chat are hard to use unmodified.
+
+## 7. Recommended next step
+
+Proceed in this order:
+
+1. Create/confirm the public GitHub repository (fork of this repository) and push
+   `samp-client`; adjust the Android workflow so a debug/sideload APK can be built without
+   the release signing secrets.
+2. Add a small `samp` protocol prototype (RakNet client build + handshake/join/init) and a
+   CI job that starts the open.mp Linux server on localhost and verifies the exchange.
+3. Add the Android `INTERNET` permission, a minimal connect/chat/dialog UI, and run a
+   first device APK for the user to join a test server.
+4. Expand game integration in the phase order above, testing on the device after each
+   phase.
+
+Open questions for the user before implementation:
+
+- Tailscale auth key (or preferred tunnel) for a joinable CI test server; otherwise the
+  server stays inside CI self-tests.
+- Whether `samp-client` should stay on this fork under the existing package/version
+  scheme or become a separate app/release.
+- Priority order for Phase 2/3 features after minimal playable sync.
