@@ -15,7 +15,7 @@
 #define MODE_DM 2
 #define MODE_FREEROAM 3
 
-#define MAX_ACTORS 10
+#define TEST_ACTOR_COUNT 10
 #define MAX_TRAINS 5
 #define TRAIN_MODEL 538
 #define TRAIN_NPC_SKIN 7
@@ -93,7 +93,7 @@ new gVehicleCount = 0;
 
 // ---- walking actors (NPC Showcase, Unity Station) --------------------------
 
-new const Float:gActorPos[MAX_ACTORS][4] = {
+new const Float:gActorPos[TEST_ACTOR_COUNT][4] = {
     {1704.0, -1952.0, 14.8756, 190.0},
     {1705.5, -1954.0, 14.8756, 190.0},
     {1703.0, -1956.0, 14.8756, 170.0},
@@ -106,9 +106,9 @@ new const Float:gActorPos[MAX_ACTORS][4] = {
     {1706.5, -1959.0, 14.8756, 180.0}
 };
 
-new const gActorSkin[MAX_ACTORS] = {7, 10, 23, 29, 60, 86, 101, 121, 162, 264};
+new const gActorSkin[TEST_ACTOR_COUNT] = {7, 10, 23, 29, 60, 86, 101, 121, 162, 264};
 
-new gActors[MAX_ACTORS];
+new gActors[TEST_ACTOR_COUNT];
 new gActorCount = 0;
 
 // ---- NPC-driven trains -----------------------------------------------------
@@ -208,7 +208,7 @@ public OnGameModeInit()
 
     // actors
     gActorCount = 0;
-    for (new i = 0; i < MAX_ACTORS; i++)
+    for (new i = 0; i < TEST_ACTOR_COUNT; i++)
     {
         gActors[i] = CreateActor(gActorSkin[i], gActorPos[i][0], gActorPos[i][1], gActorPos[i][2], gActorPos[i][3]);
         if (gActors[i] != INVALID_ACTOR_ID)
@@ -221,7 +221,7 @@ public OnGameModeInit()
             printf(LOG_TAG "actor %d (skin %d) failed to create", i, gActorSkin[i]);
         }
     }
-    printf(LOG_TAG "actors created: %d of %d", gActorCount, MAX_ACTORS);
+    printf(LOG_TAG "actors created: %d of %d", gActorCount, TEST_ACTOR_COUNT);
 
     // trains: one vehicle + one NPC driver each
     gNpcCount = 0;
@@ -271,6 +271,7 @@ public OnGameModeExit()
     return 1;
 }
 
+forward SampStatusLog();
 public SampStatusLog()
 {
     printf(LOG_TAG "status: players=%d vehicles=%d actors=%d npcs=%d", gPlayerCount, gVehicleCount, gActorCount, gNpcCount);
@@ -372,13 +373,13 @@ public OnPlayerDeath(playerid, killerid, WEAPON:reason)
     return 1;
 }
 
-public OnPlayerStateChange(playerid, newstate, oldstate)
+public OnPlayerStateChange(playerid, PLAYER_STATE:newstate, PLAYER_STATE:oldstate)
 {
-    printf(LOG_TAG "OnPlayerStateChange: player=%d from=%d to=%d", playerid, oldstate, newstate);
+    printf(LOG_TAG "OnPlayerStateChange: player=%d from=%d to=%d", playerid, _:oldstate, _:newstate);
     return 1;
 }
 
-public OnPlayerEnterVehicle(playerid, vehicleid, bool:ispassenger)
+public OnPlayerEnterVehicle(playerid, vehicleid, ispassenger)
 {
     printf(LOG_TAG "OnPlayerEnterVehicle: player=%d vehicle=%d model=%d passenger=%d", playerid, vehicleid,
         GetVehicleModel(vehicleid), ispassenger);
