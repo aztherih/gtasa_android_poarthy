@@ -690,7 +690,6 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
     classCount_ = (int)spawnInfoCount;
     if (classCount_ > 256)
         classCount_ = 256;
-    worldHour_ = worldHour_;
     state_ = SAMP_STATE_INITIALIZED;
     Log("RPC_PlayerInit (139): playerId=%u server='%s' time=%u weather=%u gravity=%.4f nametagDraw=%.1f chatRadius=%.1f spawnInfos=%u",
         (unsigned)playerId, serverName_, (unsigned)worldHour_, (unsigned)weather_, gravity, nametagDrawDistance,
