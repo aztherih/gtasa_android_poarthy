@@ -1029,8 +1029,16 @@ void SampClient::HandleSetPlayerSkin(RPCParameters* params)
     uint32_t id = 0, skin = 0;
     if (!bs.Read(id) || !bs.Read(skin))
         return;
-    localSkin_ = (int)skin;
-    skinSerial_++;
+    if (id == (uint32_t)playerId_)
+    {
+        localSkin_ = (int)skin;
+        skinSerial_++;
+    }
+    else if (id < SAMP_MAX_PLAYERS)
+    {
+        remotePlayers_[id].skin = (int)skin;
+        remotePlayerEpoch_++;
+    }
     Log("RPC_SetPlayerSkin: player=%u skin=%u", (unsigned)id, (unsigned)skin);
 }
 

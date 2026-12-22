@@ -18,7 +18,7 @@ new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 355.0};
 
 new const gCarModel[TEST_CAR_COUNT] = {
     411, // Infernus
-    451  // Elegy
+    412  // Elegy
 };
 
 new const Float:gCarPos[TEST_CAR_COUNT][4] = {
@@ -350,7 +350,6 @@ public NpcSpawn(npcid)
         return 0;
     NPC_SetPos(npcid, gNpcWaypoints[idx][0][0], gNpcWaypoints[idx][0][1], gNpcWaypoints[idx][0][2]);
     NPC_SetFacingAngle(npcid, 0.0);
-    NPC_SetSkin(npcid, gNpcSkin[idx]);
     NPC_Spawn(npcid);
     printf(LOG_TAG "NpcSpawn: npc=%d idx=%d", npcid, idx);
     return 1;
@@ -363,9 +362,11 @@ public OnNPCSpawn(npcid)
         return 1;
     gNpcSpawned[idx] = 1;
     gNpcSpawnedCount++;
+    // Spawn resets the skin to the default class skin, so set it after spawn.
+    NPC_SetSkin(npcid, gNpcSkin[idx]);
     SetPlayerColor(npcid, 0xFF6347FF);
     SetTimerEx("NpcStart", 500, false, "i", npcid);
-    printf(LOG_TAG "OnNPCSpawn: npc=%d idx=%d", npcid, idx);
+    printf(LOG_TAG "OnNPCSpawn: npc=%d idx=%d skin=%d", npcid, idx, NPC_GetSkin(npcid));
     return 1;
 }
 
