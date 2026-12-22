@@ -340,8 +340,8 @@ static void PortSampTick(void)
             {
                 ped->SetPosition(CVector(u.pos[0], u.pos[1], u.pos[2]));
                 ped->SetHeading(u.angle);
-                ped->SetHealth(u.health < 1.0f ? 1.0f : u.health);
-                ped->SetArmour(u.armour);
+                ped->m_nHealth = u.health < 1.0f ? 1.0f : u.health;
+                ped->m_nArmour = u.armour;
                 lastTeleport = u.teleportSerial;
                 char line[128];
                 snprintf(line, sizeof(line), "teleport local ped to %.2f,%.2f,%.2f heading %.1f", u.pos[0], u.pos[1],
@@ -363,7 +363,7 @@ static void PortSampTick(void)
             if (u.spawnSerial != lastSpawn && u.spawned)
             {
                 lastSpawn = u.spawnSerial;
-                ped->SetHealth(100.0f);
+                ped->m_nHealth = 100.0f;
             }
 
             unsigned long long now = SampMillis();
@@ -372,8 +372,8 @@ static void PortSampTick(void)
                 lastSync = now;
                 CVector pos = ped->GetPosition();
                 CVector &vel = ped->GetMoveSpeed();
-                int health = (int)(ped->GetHealth() + 0.5f);
-                int armour = (int)(ped->GetArmour() + 0.5f);
+                int health = (int)(ped->m_nHealth + 0.5f);
+                int armour = (int)(ped->m_nArmour + 0.5f);
                 const float p[3] = {pos.x, pos.y, pos.z};
                 const float v[3] = {vel.x, vel.y, vel.z};
                 PortSampSendOnFootSync(p, ped->GetHeading(), health, armour, v, 0);
