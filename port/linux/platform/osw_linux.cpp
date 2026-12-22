@@ -685,6 +685,7 @@ static void PortSampTick(void)
                 int health = (int)(ped->m_nHealth + 0.5f);
                 int armour = (int)(ped->m_nArmour + 0.5f);
                 const float p[3] = {pos.x, pos.y, pos.z};
+                const float v[3] = {vel.x, vel.y, vel.z};
                 PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, 0);
             }
             if (now - lastDiag >= 2000)
