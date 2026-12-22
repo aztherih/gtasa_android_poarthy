@@ -1092,11 +1092,24 @@ CPedDamageResponseCalculator::~CPedDamageResponseCalculator()
 {
 }
 
+extern "C" int PortSampIsRemotePed(const void *ped);
+
 void CPedDamageResponseCalculator::ComputeDamageResponse(CPed *pVictim, CPedDamageResponse &damageResponse,
                                                          const bool bTriggerPainAudio)
 {
     if (damageResponse.m_bDamageCalculated)
         return;
+    if (PortSampIsRemotePed(pVictim))
+    {
+        // The server owns remote health. Do not apply local damage or pain.
+        damageResponse.m_fHealthLost = 0.0f;
+        damageResponse.m_fArmourLost = 0.0f;
+        damageResponse.m_bKilled = false;
+        damageResponse.m_bInstantKill = false;
+        damageResponse.m_bDamageCalculated = true;
+        damageResponse.m_bAffectsPed = false;
+        return;
+    }
     damageResponse.m_fHealthLost = 0.0f;
     damageResponse.m_fArmourLost = 0.0f;
     damageResponse.m_bKilled = false;
@@ -1467,6 +1480,8 @@ bool CEventDamage::DoInformVehicleOccupants(CPed *pPed) const
 // the loop; here bAccept is set and the loop left, and bAccept is what's returned
 bool CEventDamage::AffectsPed(CPed *pPed) const
 {
+    if (PortSampIsRemotePed(pPed))
+        return false;
     if (m_pedDamageResponse.m_bDamageCalculated && !m_pedDamageResponse.m_bAffectsPed)
         return true;
     if (!pPed->IsAlive())

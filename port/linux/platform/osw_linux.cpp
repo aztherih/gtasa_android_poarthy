@@ -397,6 +397,11 @@ static unsigned long long sampPlayerLastMotionMs[SAMP_MAX_PLAYERS];
 static float sampPlayerLastMotionPos[SAMP_MAX_PLAYERS][3];
 static float sampPlayerMotionSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerMoveDir[SAMP_MAX_PLAYERS][2];
+static float sampPlayerLastValidSpeed[SAMP_MAX_PLAYERS];
+static float sampPlayerLastValidDir[SAMP_MAX_PLAYERS][2];
+static unsigned long long sampPlayerLastValidMs[SAMP_MAX_PLAYERS];
+static int sampPlayerZeroMotionCount[SAMP_MAX_PLAYERS];
+static bool sampPlayerTeleportPending[SAMP_MAX_PLAYERS];
 static float sampPlayerAnimSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerPrevPedPos[SAMP_MAX_PLAYERS][3];
 static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
@@ -617,6 +622,12 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerMotionSpeed[i] = 0.0f;
                 sampPlayerMoveDir[i][0] = 0.0f;
                 sampPlayerMoveDir[i][1] = 0.0f;
+                sampPlayerLastValidSpeed[i] = 0.0f;
+                sampPlayerLastValidDir[i][0] = 0.0f;
+                sampPlayerLastValidDir[i][1] = 0.0f;
+                sampPlayerLastValidMs[i] = 0;
+                sampPlayerZeroMotionCount[i] = 0;
+                sampPlayerTeleportPending[i] = false;
                 sampPlayerAnimSpeed[i] = 1.0f;
                 sampPlayerHasRender[i] = true;
                 sampPlayerMoveState[i] = PEDMOVE_STILL;
@@ -649,10 +660,11 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             continue;
         }
 
-        // Remote players run the normal ped physics and go-to task. Collision
-        // stays on so walls stop them and cars can hit them. Speed comes from
-        // server position changes, not one velocity sample, so idle/zero
-        // packets do not reset the animation.
+        // Remote players run normal ped physics and a go-to task. Collision
+        // stays on so walls stop them and cars push them, but local damage and
+        // collision events are ignored for remote peds: the server owns their
+        // health and movement. Use the server velocity directly for speed and
+        // direction; packet arrival time jitters on a high latency link.
         float serverVx = 0.0f, serverVy = 0.0f, serverSpeed = 0.0f;
         // open.mp NPC sync sends velocity in m/ms (walk 1.55, jog 5.64,
         // sprint 9.27 m/s after scaling). Our own local sync sends GTA's
@@ -665,64 +677,95 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             serverVy = vel[1] * scale;
             serverSpeed = sqrtf(serverVx * serverVx + serverVy * serverVy);
         }
-        bool hasServerVel = serverSpeed > 0.2f;
+        bool hasServerVel = serverSpeed > 0.2f && serverSpeed < 15.0f;
         if (serial != sampPlayerLastSerial[i])
         {
-            unsigned long long syncDt = now - sampPlayerLastSyncMs[i];
-            if (syncDt < 5)
-                syncDt = 5;
-            if (syncDt > 500)
-                syncDt = 500;
+            unsigned long long syncDtMs = now - sampPlayerLastSyncMs[i];
+            if (syncDtMs < 5)
+                syncDtMs = 5;
+            if (syncDtMs > 500)
+                syncDtMs = 500;
+            float syncDt = (float)syncDtMs * 0.001f;
+            // Detect a real server teleport (respawn or SetPlayerPos).
+            float expectedX = lastPos[0] + sampPlayerLastValidDir[i][0] * sampPlayerLastValidSpeed[i] * syncDt;
+            float expectedY = lastPos[1] + sampPlayerLastValidDir[i][1] * sampPlayerLastValidSpeed[i] * syncDt;
+            float jumpX = pos[0] - expectedX;
+            float jumpY = pos[1] - expectedY;
+            if (sampPlayerHasRender[i] && sqrtf(jumpX * jumpX + jumpY * jumpY) > 8.0f)
+                sampPlayerTeleportPending[i] = true;
             float dxm = pos[0] - sampPlayerLastMotionPos[i][0];
             float dym = pos[1] - sampPlayerLastMotionPos[i][1];
             float distm = sqrtf(dxm * dxm + dym * dym);
-            if (distm > 0.002f)
+            if (hasServerVel)
             {
-                unsigned long long dtm = now - sampPlayerLastMotionMs[i];
-                if (dtm > 500)
-                    dtm = syncDt;  // moving again after a pause
-                if (dtm < 5)
-                    dtm = 5;
-                float inst = distm * 1000.0f / (float)dtm;
-                if (inst > 25.0f)
-                    inst = 25.0f;
-                float oldSpeed = sampPlayerMotionSpeed[i];
-                if (oldSpeed < 0.2f)
-                    sampPlayerMotionSpeed[i] = inst;
-                else
-                    sampPlayerMotionSpeed[i] += (inst - oldSpeed) * 0.4f;
-                if (hasServerVel)
-                {
-                    sampPlayerMoveDir[i][0] = serverVx / serverSpeed;
-                    sampPlayerMoveDir[i][1] = serverVy / serverSpeed;
-                }
-                else
-                {
-                    sampPlayerMoveDir[i][0] = dxm / distm;
-                    sampPlayerMoveDir[i][1] = dym / distm;
-                }
+                sampPlayerMotionSpeed[i] = serverSpeed;
+                sampPlayerMoveDir[i][0] = serverVx / serverSpeed;
+                sampPlayerMoveDir[i][1] = serverVy / serverSpeed;
+                sampPlayerLastValidSpeed[i] = serverSpeed;
+                sampPlayerLastValidDir[i][0] = serverVx / serverSpeed;
+                sampPlayerLastValidDir[i][1] = serverVy / serverSpeed;
+                sampPlayerLastValidMs[i] = now;
+                sampPlayerZeroMotionCount[i] = 0;
                 for (int k = 0; k < 3; ++k)
                     sampPlayerLastMotionPos[i][k] = pos[k];
                 sampPlayerLastMotionMs[i] = now;
             }
-            else if (hasServerVel)
+            else if (distm > 0.015f)
             {
-                if (sampPlayerMotionSpeed[i] < 0.2f)
-                    sampPlayerMotionSpeed[i] = serverSpeed;
-                sampPlayerMoveDir[i][0] = serverVx / serverSpeed;
-                sampPlayerMoveDir[i][1] = serverVy / serverSpeed;
+                float dirx = dxm / distm;
+                float diry = dym / distm;
+                if (sampPlayerLastValidSpeed[i] > 0.2f && now - sampPlayerLastValidMs[i] < 1500)
+                {
+                    sampPlayerMotionSpeed[i] = sampPlayerLastValidSpeed[i];
+                    dirx = sampPlayerLastValidDir[i][0];
+                    diry = sampPlayerLastValidDir[i][1];
+                }
+                else
+                {
+                    unsigned long long dtm = now - sampPlayerLastMotionMs[i];
+                    if (dtm > 500)
+                        dtm = syncDtMs;
+                    if (dtm < 5)
+                        dtm = 5;
+                    float inst = distm * 1000.0f / (float)dtm;
+                    if (inst > 15.0f)
+                        inst = 15.0f;
+                    sampPlayerMotionSpeed[i] = inst;
+                }
+                sampPlayerMoveDir[i][0] = dirx;
+                sampPlayerMoveDir[i][1] = diry;
+                sampPlayerLastValidSpeed[i] = sampPlayerMotionSpeed[i];
+                sampPlayerLastValidDir[i][0] = dirx;
+                sampPlayerLastValidDir[i][1] = diry;
+                sampPlayerLastValidMs[i] = now;
+                sampPlayerZeroMotionCount[i] = 0;
+                for (int k = 0; k < 3; ++k)
+                    sampPlayerLastMotionPos[i][k] = pos[k];
+                sampPlayerLastMotionMs[i] = now;
+            }
+            else
+            {
+                sampPlayerZeroMotionCount[i]++;
+                if (sampPlayerZeroMotionCount[i] >= 2 || now - sampPlayerLastMotionMs[i] > 350)
+                {
+                    sampPlayerMotionSpeed[i] = 0.0f;
+                    sampPlayerMoveDir[i][0] = 0.0f;
+                    sampPlayerMoveDir[i][1] = 0.0f;
+                    sampPlayerLastValidSpeed[i] = 0.0f;
+                }
+            }
+            if (sampPlayerTeleportPending[i])
+            {
+                sampPlayerMotionSpeed[i] = 0.0f;
+                sampPlayerMoveDir[i][0] = 0.0f;
+                sampPlayerMoveDir[i][1] = 0.0f;
+                sampPlayerLastValidSpeed[i] = 0.0f;
             }
             sampPlayerLastSerial[i] = serial;
             sampPlayerLastSyncMs[i] = now;
             for (int k = 0; k < 3; ++k)
                 lastPos[k] = pos[k];
             lastAngle = angle;
-        }
-        if (now - sampPlayerLastMotionMs[i] > 300)
-        {
-            sampPlayerMotionSpeed[i] = 0.0f;
-            sampPlayerMoveDir[i][0] = 0.0f;
-            sampPlayerMoveDir[i][1] = 0.0f;
         }
         float speed = sampPlayerMotionSpeed[i];
         int moveState;
@@ -751,7 +794,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float err = sqrtf(errX * errX + errY * errY);
         bool standing = slot->GetIsStanding();
         bool snapped = false;
-        if ((standing && err > 5.0f) || err > 12.0f || fabsf(pedPos.z - groundZ) > 3.0f)
+        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f)
         {
             slot->SetPosition(CVector(pos[0], pos[1], groundZ));
             slot->SetHeading(headingRad);
@@ -759,6 +802,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             for (int k = 0; k < 3; ++k)
                 sampPlayerPrevPedPos[i][k] = k == 2 ? groundZ : pos[k];
             sampPlayerAnimSpeed[i] = 1.0f;
+            sampPlayerTeleportPending[i] = false;
             snapped = true;
         }
 
@@ -804,29 +848,32 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                         diry = cosf(headingRad);
                     }
                 }
-                // Aim a short step ahead of the server so the go-to task keeps
-                // running between packets. The ped catches up by physics, not
-                // by SetPosition, so walls and cars still block it.
-                CVector target(pos[0] + dirx * 0.8f, pos[1] + diry * 0.8f, groundZ);
+                // Walk in the server direction from the ped's own position.
+                // Do not jump the target to each late server position: a high
+                // latency link makes those positions arrive in uneven steps.
+                // Add a small, capped pull toward the server to fix drift.
+                float corrX = errX * 0.5f;
+                float corrY = errY * 0.5f;
+                float corrLen = sqrtf(corrX * corrX + corrY * corrY);
+                if (corrLen > 1.0f)
+                {
+                    corrX /= corrLen;
+                    corrY /= corrLen;
+                }
+                CVector target(pedPos.x + dirx * 2.0f + corrX, pedPos.y + diry * 2.0f + corrY, groundZ);
                 if (task != NULL && task->GetTaskType() == CTaskTypes::TASK_SIMPLE_GO_TO_POINT)
                 {
                     CTaskSimpleGoToPoint *goTo = (CTaskSimpleGoToPoint *)task;
                     goTo->SetMoveState(moveState);
-                    goTo->SetTarget(target, 0.25f, false);
+                    goTo->SetTarget(target, 0.3f, false);
                 }
                 else
                 {
                     slot->GetPedIntelligence()->AddTaskDefault(
-                        new CTaskSimpleGoToPoint(moveState, target, 0.25f, false, false), true);
+                        new CTaskSimpleGoToPoint(moveState, target, 0.3f, false, false), true);
                 }
                 if (!snapped)
                 {
-                    float behind = (pos[0] - pedPos.x) * dirx + (pos[1] - pedPos.y) * diry;
-                    float desired = speed;
-                    if (behind > 0.4f)
-                        desired += (behind - 0.4f) * 1.5f;
-                    if (desired > speed * 2.0f)
-                        desired = speed * 2.0f;
                     float frameSpeed = 0.0f;
                     if (frameDt > 0.001f)
                     {
@@ -835,19 +882,19 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                         frameSpeed = sqrtf(pdx * pdx + pdy * pdy) / frameDt;
                     }
                     float factor = sampPlayerAnimSpeed[i];
-                    if (frameSpeed > 0.3f && frameSpeed < 25.0f && desired > 0.3f)
+                    if (frameSpeed > 0.3f && frameSpeed < 12.0f && speed > 0.3f)
                     {
-                        float ratio = desired / frameSpeed;
-                        if (ratio < 0.5f)
-                            ratio = 0.5f;
-                        if (ratio > 2.0f)
-                            ratio = 2.0f;
-                        factor *= 1.0f + (ratio - 1.0f) * 0.15f;
+                        float ratio = speed / frameSpeed;
+                        if (ratio < 0.7f)
+                            ratio = 0.7f;
+                        if (ratio > 1.5f)
+                            ratio = 1.5f;
+                        factor *= 1.0f + (ratio - 1.0f) * 0.08f;
                     }
-                    if (factor < 0.5f)
-                        factor = 0.5f;
-                    if (factor > 2.0f)
-                        factor = 2.0f;
+                    if (factor < 0.6f)
+                        factor = 0.6f;
+                    if (factor > 1.6f)
+                        factor = 1.6f;
                     sampPlayerAnimSpeed[i] = factor;
                 }
             }
@@ -1102,6 +1149,30 @@ extern "C" float PortSampGetPedAnimSpeed(void *ped)
 #endif
     (void)ped;
     return 0.0f;
+}
+
+// Remote SA-MP players and NPCs are controlled by the server. Local damage
+// and collision responses must not run on them.
+extern "C" int PortSampIsRemotePed(const void *ped)
+{
+#ifdef GTASA_PORT_SAMP
+    if (ped != NULL)
+    {
+        for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+        {
+            if (sampPlayers[i] == ped)
+                return 1;
+        }
+        for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
+        {
+            if (sampActors[i] == ped)
+                return 1;
+        }
+    }
+#else
+    (void)ped;
+#endif
+    return 0;
 }
 
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----
