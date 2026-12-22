@@ -17,6 +17,13 @@
 #if defined(GTA_PORT)
 extern "C" void PortMissionTick(void);  // port/linux/platform/mission_tools.cpp
 #endif
+#ifdef __ANDROID__
+// SA-MP-only mode hooks (port/linux/platform/osw_linux.cpp, GTASA_PORT_SAMP builds).
+extern "C" int PortSampOnlyMode(void);
+extern "C" void PortSampPrepareWorldAssets(void);
+extern "C" void PortSampLoadWorldObjectTypes(void);
+extern "C" void PortSampLoadWorldScene(void);
+#endif
 #include "../Audio/AudioEngine.h"
 #include "../Animation/CutsceneMgr.h"
 #include "../Collision/ColModel.h"
@@ -213,10 +220,26 @@ bool CGame::Initialise(const char *pDatFile)
 {
     Init1(pDatFile);
 
+#ifdef __ANDROID__
+    const bool sampOnly = PortSampOnlyMode() != 0;
+    if (sampOnly)
+        PortSampPrepareWorldAssets();
+#else
+    const bool sampOnly = false;
+#endif
+
     CColAccel::startCache();
 
     CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
+#ifdef __ANDROID__
+    if (sampOnly)
+        PortSampLoadWorldObjectTypes();
+#endif
     CFileLoader::LoadLevel(pDatFile);
+#ifdef __ANDROID__
+    if (sampOnly)
+        PortSampLoadWorldScene();
+#endif
 
     CColAccel::endCache();
 
@@ -226,8 +249,11 @@ bool CGame::Initialise(const char *pDatFile)
 
     LoadingScreen("Loading the Game", "Start script", NULL);
 
-    CTheScripts::StartTestScript();
-    CTheScripts::Process();
+    if (!sampOnly)
+    {
+        CTheScripts::StartTestScript();
+        CTheScripts::Process();
+    }
 
     TheCamera.Process();
 
@@ -615,7 +641,10 @@ void CGame::Process()
 
         CWeather::Update();
 
-        CTheScripts::Process();
+#ifdef __ANDROID__
+        if (!PortSampOnlyMode())
+#endif
+            CTheScripts::Process();
 
         CCollision::Update();
 
@@ -636,20 +665,29 @@ void CGame::Process()
 
         gFireManager.Update();
 
-        if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
+        bool ambientPopulation = true;
+#ifdef __ANDROID__
+        // SA-MP servers spawn their own vehicles, actors and players.
+        if (PortSampOnlyMode())
+            ambientPopulation = false;
+#endif
+        if (ambientPopulation)
         {
-            millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
-            CPopulation::Update(true);
-            millisecondTimer = CTimer::GetCurrentTimeInMilleseconds() - millisecondTimer;
-        }
-        else
-        {
-            CPopulation::Update(false);
+            if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
+            {
+                millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
+                CPopulation::Update(true);
+                millisecondTimer = CTimer::GetCurrentTimeInMilleseconds() - millisecondTimer;
+            }
+            else
+            {
+                CPopulation::Update(false);
+            }
         }
 
         CWeapon::UpdateWeapons();
 
-        if (!CCutsceneMgr::IsCutsceneRunning())
+        if (ambientPopulation && !CCutsceneMgr::IsCutsceneRunning())
             CTheCarGenerators::Process();
 
         if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
@@ -733,7 +771,7 @@ void CGame::Process()
 
         CStencilShadows__Process(TheCamera.GetPosition());
 
-        if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
+        if (ambientPopulation && CReplay::Mode != REPLAY_MODE_PLAYBACK)
         {
             if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
                 CCarCtrl::GenerateRandomCars();

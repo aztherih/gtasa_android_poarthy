@@ -40,6 +40,7 @@ public class SampLauncherActivity extends Activity {
     private static final String SAMP_DIR = LauncherSettings.DEFAULT_DIR;
     private static final String DEFAULT_SOURCE = "/storage/emulated/0/GTA-SA";
     private static final String[] BASE_DIRS = {"data", "models", "audio", "text", "anim"};
+    private static final String[] ROOT_FILES = {"stream.ini"};
     private static final String[] SKIP_DIRS = {"movies", "saves", "save", "user", "userfiles", "modloader", "backup"};
     private static final String[] SKIP_EXTS = {".exe", ".dll", ".asi", ".set", ".b", ".cs", ".log", ".zip", ".rar", ".7z"};
     private static final int REQUEST_STORAGE = 10;
@@ -291,6 +292,11 @@ public class SampLauncherActivity extends Activity {
                     postProgress("Copying " + name + "...");
                     copyTree(from, new File(target, name), log);
                 }
+            }
+            for (String name : ROOT_FILES) {
+                File from = new File(source, name);
+                if (from.isFile())
+                    copyFile(from, new File(target, name));
             }
             File samp = new File(source, "SAMP");
             if (!samp.isDirectory())

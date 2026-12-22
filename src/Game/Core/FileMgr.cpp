@@ -124,6 +124,12 @@ bool CFileMgr::Seek(s_native id, int32 offset, int32 origin)
 
 bool CFileMgr::ReadLine(s_native id, char *pLine, int32 maxLen)
 {
+#if defined(__ANDROID__)
+    // Android's fortified fgets aborts on a null FILE*: a failed OpenFile leaves id 0,
+    // so a missing optional file (stream.ini) must return "no line" instead of crashing.
+    if (HANDLE_FILE(id) == NULL)
+        return false;
+#endif
     return fgets(pLine, maxLen, HANDLE_FILE(id));
 }
 
