@@ -1363,8 +1363,10 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     float qw = 1.0f, qx = 0.0f, qy = 0.0f, qz = 0.0f;
     if (!bs.ReadNormQuat(qw, qx, qy, qz))
         return;
-    uint8_t health = 0, armour = 0, weapon = 0, special = 0;
-    if (!bs.Read(health) || !bs.Read(armour) || !bs.Read(weapon) || !bs.Read(special))
+    // open.mp writes health and armour together as one compressed byte, then
+    // weapon and special action bytes (PlayerFootSync::write).
+    uint8_t healthArmour = 0, weapon = 0, special = 0;
+    if (!bs.Read(healthArmour) || !bs.Read(weapon) || !bs.Read(special))
         return;
     float vel[3] = {0.0f, 0.0f, 0.0f};
     float magnitude = 0.0f;

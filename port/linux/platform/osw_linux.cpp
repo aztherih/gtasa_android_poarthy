@@ -392,6 +392,10 @@ static float sampActorAngle[SAMP_MAX_ACTORS];
 static float sampPlayerTarget[SAMP_MAX_PLAYERS][3];
 static unsigned long long sampPlayerLastChangeMs[SAMP_MAX_PLAYERS];
 static int sampPlayerMoveState[SAMP_MAX_PLAYERS];
+static float sampPlayerGroundZ[SAMP_MAX_PLAYERS];
+static float sampPlayerRenderPos[SAMP_MAX_PLAYERS][3];
+static float sampPlayerLastVel[SAMP_MAX_PLAYERS][3];
+static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
 
 static bool SampLoadPedModel(int skin)
 {
@@ -500,17 +504,34 @@ static void SampTickRemoteVehicles(void)
 // A ped's matrix origin is about 1 m above the ground (Population.cpp uses
 // the same offset when it places peds). The server may send a waypoint Z that
 // is lower than the local ground, so always place peds on the local ground.
-static float SampPedGroundZ(float x, float y, float z)
+static float SampPedGroundZ(float x, float y, float z, float fallbackZ)
 {
     bool found = false;
     float groundZ = CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found, NULL);
-    return found ? groundZ + 1.0f : z;
+    if (!found)
+        return fallbackZ;
+    float pedZ = groundZ + 1.0f;
+    // Walls are part of the building collision, so the downward ray can hit a
+    // wall top near a wall. The server Z is near the terrain; ignore hits that
+    // are much higher and keep the last good terrain height instead.
+    if (pedZ > z + 1.8f)
+        return fallbackZ;
+    return pedZ;
 }
 
 static void SampTickRemotePeds(bool actors, unsigned long long now)
 {
     const float degToRad = 0.017453292519943295f;
     int count = actors ? SAMP_MAX_ACTORS : SAMP_MAX_PLAYERS;
+    static unsigned long long lastPlayerFrameMs = 0;
+    float frameDt = 0.033f;
+    if (!actors)
+    {
+        unsigned long long delta = now - lastPlayerFrameMs;
+        lastPlayerFrameMs = now;
+        if (delta > 0 && delta < 500)
+            frameDt = (float)delta * 0.001f;
+    }
     for (int i = 0; i < count; ++i)
     {
         CPed *&slot = actors ? sampActors[i] : sampPlayers[i];
@@ -544,6 +565,8 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         }
         if (!active)
         {
+            if (!actors)
+                sampPlayerHasRender[i] = false;
             if (slot != NULL)
             {
                 CWorld::Remove(slot);
@@ -560,11 +583,14 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         {
             if (!SampLoadPedModel(skin))
                 continue;
-            float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2]);
+            float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2], pos[2]);
             CCivilianPed *ped = new CCivilianPed(PEDTYPE_CIVMALE, (UInt32)skin);
             ped->SetPosition(CVector(pos[0], pos[1], groundZ));
             ped->SetHeading(headingRad);
             ped->SetCharCreatedBy(MISSION_CHAR);
+            // The server owns remote positions; local wall collision only makes
+            // peds stick, climb or snap around obstacles the server walks through.
+            ped->SetUsesCollision(false);
             ped->GetPedIntelligence()->AddTaskDefault(
                 new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
             CWorld::Add(ped);
@@ -577,6 +603,13 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 for (int k = 0; k < 3; ++k)
                     sampPlayerTarget[i][k] = pos[k];
                 sampPlayerTarget[i][2] = groundZ;
+                sampPlayerGroundZ[i] = groundZ;
+                sampPlayerRenderPos[i][0] = pos[0];
+                sampPlayerRenderPos[i][1] = pos[1];
+                sampPlayerRenderPos[i][2] = groundZ;
+                for (int k = 0; k < 3; ++k)
+                    sampPlayerLastVel[i][k] = 0.0f;
+                sampPlayerHasRender[i] = true;
                 sampPlayerLastChangeMs[i] = now;
                 sampPlayerMoveState[i] = PEDMOVE_STILL;
             }
@@ -598,7 +631,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 moved = true;
             if (moved)
             {
-                float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2]);
+                float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2], slot->GetPosition().z);
                 slot->SetPosition(CVector(pos[0], pos[1], groundZ));
                 slot->SetHeading(headingRad);
                 for (int k = 0; k < 3; ++k)
@@ -608,13 +641,13 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             continue;
         }
 
-        // Remote players drive a real game ped: a go-to task walks with the
-        // model's own animation and physics instead of teleporting each update.
+        // Remote players follow the server position smoothly each frame. The ped
+        // has its collision off, so the go-to task only plays the walk animation
+        // and never fights walls or climbs them; the client moves the ped.
         int moveState = sampPlayerMoveState[i];
         float dx = pos[0] - lastPos[0];
         float dy = pos[1] - lastPos[1];
         float dist2d = sqrtf(dx * dx + dy * dy);
-        bool newTarget = false;
         float speed = 0.0f;
         float vx = 0.0f, vy = 0.0f;
 
@@ -630,14 +663,26 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             speed = sqrtf(vx * vx + vy * vy);
         }
         bool hasServerVel = speed > 0.05f;
-        if (!hasServerVel && dist2d > 0.02f)
+        bool serverChanged = dist2d > 0.005f || fabsf(angle - lastAngle) > 0.5f ||
+                             fabsf(vel[0] - sampPlayerLastVel[i][0]) > 0.02f ||
+                             fabsf(vel[1] - sampPlayerLastVel[i][1]) > 0.02f;
+        unsigned long long elapsed = now - sampPlayerLastChangeMs[i];
+        if (elapsed < 1)
+            elapsed = 1;
+        if (!hasServerVel && serverChanged && dist2d > 0.005f)
         {
-            unsigned long long elapsed = now - sampPlayerLastChangeMs[i];
-            if (elapsed < 1)
-                elapsed = 1;
             speed = dist2d * 1000.0f / (float)elapsed;
             vx = dx * 1000.0f / (float)elapsed;
             vy = dy * 1000.0f / (float)elapsed;
+        }
+        if (serverChanged)
+        {
+            sampPlayerLastChangeMs[i] = now;
+            for (int k = 0; k < 3; ++k)
+                lastPos[k] = pos[k];
+            for (int k = 0; k < 3; ++k)
+                sampPlayerLastVel[i][k] = vel[k];
+            lastAngle = angle;
         }
 
         if (speed < 0.2f)
@@ -648,43 +693,45 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             moveState = PEDMOVE_RUN;
         else
             moveState = PEDMOVE_SPRINT;
-
-        if (hasServerVel || dist2d > 0.02f)
-        {
-            float tx = pos[0];
-            float ty = pos[1];
-            if (hasServerVel)
-            {
-                tx += vx * 0.20f;
-                ty += vy * 0.20f;
-            }
-            else
-            {
-                tx += dx * 0.5f;
-                ty += dy * 0.5f;
-            }
-            sampPlayerTarget[i][0] = tx;
-            sampPlayerTarget[i][1] = ty;
-            sampPlayerTarget[i][2] = SampPedGroundZ(tx, ty, pos[2]);
-            sampPlayerLastChangeMs[i] = now;
-            for (int k = 0; k < 3; ++k)
-                lastPos[k] = pos[k];
-            lastAngle = angle;
-            newTarget = true;
-        }
-        else if (now - sampPlayerLastChangeMs[i] > 500)
-        {
+        if (!serverChanged && elapsed > 500)
             moveState = PEDMOVE_STILL;
-        }
         if (moveState != sampPlayerMoveState[i])
         {
-            newTarget = true;
             char line[160];
             snprintf(line, sizeof(line), "remote ped id=%d move state %d -> %d (speed %.2f m/s)", i,
                      sampPlayerMoveState[i], moveState, speed);
             SampLog(line);
         }
         sampPlayerMoveState[i] = moveState;
+
+        float rx = sampPlayerRenderPos[i][0];
+        float ry = sampPlayerRenderPos[i][1];
+        float rz = sampPlayerRenderPos[i][2];
+        float alpha = 1.0f - expf(-frameDt / 0.10f);
+        if (alpha > 1.0f)
+            alpha = 1.0f;
+        if (!sampPlayerHasRender[i] || dist2d > 8.0f)
+        {
+            rx = pos[0];
+            ry = pos[1];
+        }
+        else
+        {
+            rx += vx * frameDt;
+            ry += vy * frameDt;
+            rx += (pos[0] - rx) * alpha;
+            ry += (pos[1] - ry) * alpha;
+        }
+        float groundZ = SampPedGroundZ(rx, ry, pos[2], sampPlayerGroundZ[i]);
+        sampPlayerGroundZ[i] = groundZ;
+        if (!sampPlayerHasRender[i])
+            rz = groundZ;
+        else
+            rz += (groundZ - rz) * alpha;
+        sampPlayerRenderPos[i][0] = rx;
+        sampPlayerRenderPos[i][1] = ry;
+        sampPlayerRenderPos[i][2] = rz;
+        sampPlayerHasRender[i] = true;
 
         CTask *task = slot->GetPedIntelligence()->GetTaskDefault();
         if (moveState == PEDMOVE_STILL)
@@ -694,11 +741,13 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 slot->GetPedIntelligence()->AddTaskDefault(
                     new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), true);
             }
-            slot->SetHeading(headingRad);
         }
         else
         {
-            CVector target(sampPlayerTarget[i][0], sampPlayerTarget[i][1], sampPlayerTarget[i][2]);
+            float dirLen = sqrtf(vx * vx + vy * vy);
+            float dirx = dirLen > 0.05f ? vx / dirLen : 0.0f;
+            float diry = dirLen > 0.05f ? vy / dirLen : 0.0f;
+            CVector target(rx + dirx * 2.0f, ry + diry * 2.0f, groundZ);
             // Use the simple go-to task directly: the complex version picks
             // WALK/RUN/SPRINT from the distance to the target and would undo
             // the server move type.
@@ -706,8 +755,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             {
                 CTaskSimpleGoToPoint *goTo = (CTaskSimpleGoToPoint *)task;
                 goTo->SetMoveState(moveState);
-                if (newTarget)
-                    goTo->SetTarget(target, 0.4f, false);
+                goTo->SetTarget(target, 0.4f, false);
             }
             else
             {
@@ -716,30 +764,9 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             }
         }
 
-        // Keep the ped close to the server position and on the ground. Small
-        // differences are the normal task movement; a large jump means it fell
-        // behind, hit a wall, or the ground height changed.
-        const CVector &pedPos = slot->GetPosition();
-        float ex = pedPos.x - pos[0];
-        float ey = pedPos.y - pos[1];
-        float snapDist = moveState == PEDMOVE_STILL ? 0.5f : 1.5f;
-        float groundZ = SampPedGroundZ(pedPos.x, pedPos.y, pedPos.z);
-        bool fixZ = fabsf(pedPos.z - groundZ) > 0.4f;
-        bool fixXY = ex * ex + ey * ey > snapDist * snapDist;
-        if (fixZ || fixXY)
-        {
-            CVector corrected = pedPos;
-            if (fixXY)
-            {
-                corrected.x = pos[0];
-                corrected.y = pos[1];
-            }
-            if (fixZ || fixXY)
-                corrected.z = SampPedGroundZ(corrected.x, corrected.y, pos[2]);
-            slot->SetPosition(corrected);
-            if (fixXY)
-                slot->SetHeading(headingRad);
-        }
+        slot->SetPosition(CVector(rx, ry, rz));
+        slot->SetIsStanding(true);
+        slot->SetHeading(headingRad);
     }
 }
 
@@ -751,7 +778,6 @@ static void SampTickRemote(unsigned long long now)
     lastRemote = now;
     SampTickRemoteVehicles();
     SampTickRemotePeds(true, now);
-    SampTickRemotePeds(false, now);
 }
 
 // Apply the SA-MP state to the game and send the local on-foot sync.
@@ -967,7 +993,11 @@ static void PortSampTick(void)
         CWeather::ForceWeatherNow((int16)u.weather);
     }
     if (u.connected)
-        SampTickRemote(SampMillis());
+    {
+        unsigned long long nowMs = SampMillis();
+        SampTickRemote(nowMs);
+        SampTickRemotePeds(false, nowMs);
+    }
 }
 #endif  // GTASA_PORT_SAMP
 
