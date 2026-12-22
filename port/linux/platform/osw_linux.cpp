@@ -92,7 +92,7 @@ extern "C" void PortSampProcess(void);
 #include "Peds/PedIntelligence.h"
 #include "Task/TaskBasic.h"
 #include "Task/TaskPlayer.h"
-#include "Control/CarCtrl.h"
+#include "Control/carctrl.h"
 
 // ---- SA-MP-only mode ----
 // The app boots straight into SA-MP: no start-up movies, no frontend menu and no
