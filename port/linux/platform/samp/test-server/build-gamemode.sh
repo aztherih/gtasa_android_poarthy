@@ -17,7 +17,7 @@ rm -f "$server/gamemodes/samp_test.amx"
 (
   cd "$server/qawno"
   LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    ./pawncc -i include -o ../gamemodes/samp_test.amx ../gamemodes/samp_test.pwn
+    ./pawncc -i=include -o=../gamemodes/samp_test ../gamemodes/samp_test.pwn
 )
 
 test -f "$server/gamemodes/samp_test.amx"
