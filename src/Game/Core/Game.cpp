@@ -23,6 +23,12 @@ extern "C" int PortSampOnlyMode(void);
 extern "C" void PortSampPrepareWorldAssets(void);
 extern "C" void PortSampLoadWorldObjectTypes(void);
 extern "C" void PortSampLoadWorldScene(void);
+// The camera targets the local player ped. In SA-MP-only mode the ped is made
+// later, when the server sends spawn info, so skip the camera until it exists.
+static bool SampShouldSkipCameraProcess(void)
+{
+    return PortSampOnlyMode() != 0 && CWorld::Players[0].pPed == NULL;
+}
 #endif
 #include "../Audio/AudioEngine.h"
 #include "../Animation/CutsceneMgr.h"
@@ -255,7 +261,10 @@ bool CGame::Initialise(const char *pDatFile)
         CTheScripts::Process();
     }
 
-    TheCamera.Process();
+#ifdef __ANDROID__
+    if (!SampShouldSkipCameraProcess())
+#endif
+        TheCamera.Process();
 
     Init3(pDatFile);
 
@@ -386,10 +395,18 @@ void CGame::ReInitGameObjectVariables()
 #endif
         CCranes::InitCranes();
 
-        CTheScripts::StartTestScript();
-        CTheScripts::Process();
+#ifdef __ANDROID__
+        if (!PortSampOnlyMode())
+#endif
+        {
+            CTheScripts::StartTestScript();
+            CTheScripts::Process();
+        }
 
-        TheCamera.Process();
+#ifdef __ANDROID__
+        if (!SampShouldSkipCameraProcess())
+#endif
+            TheCamera.Process();
         CTrain::InitTrains();
     }
 
@@ -731,10 +748,15 @@ void CGame::Process()
         if (g_InterestingEvents.IsActive())
             g_InterestingEvents.ScanForNearbyEntities();
 
-        if (replayNotInProgress())
-            TheCamera.Process();
-        else
-            TheCamera.ProcessFade();
+#ifdef __ANDROID__
+        if (!SampShouldSkipCameraProcess())
+#endif
+        {
+            if (replayNotInProgress())
+                TheCamera.Process();
+            else
+                TheCamera.ProcessFade();
+        }
 
         CCullZones::Update();
 
