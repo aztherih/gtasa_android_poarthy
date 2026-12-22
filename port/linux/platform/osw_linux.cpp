@@ -92,6 +92,7 @@ extern "C" void PortSampProcess(void);
 #include "Peds/PlayerPed.h"
 #include "Peds/PedIntelligence.h"
 #include "Task/TaskBasic.h"
+#include "Task/TaskGoTo.h"
 #include "Task/TaskPlayer.h"
 #include "Control/carctrl.h"
 #include "Clothes/clothes.h"
@@ -388,6 +389,9 @@ static float sampPlayerPos[SAMP_MAX_PLAYERS][3];
 static float sampPlayerAngle[SAMP_MAX_PLAYERS];
 static float sampActorPos[SAMP_MAX_ACTORS][3];
 static float sampActorAngle[SAMP_MAX_ACTORS];
+static float sampPlayerTarget[SAMP_MAX_PLAYERS][3];
+static unsigned long long sampPlayerLastChangeMs[SAMP_MAX_PLAYERS];
+static int sampPlayerMoveState[SAMP_MAX_PLAYERS];
 
 static bool SampLoadPedModel(int skin)
 {
@@ -493,8 +497,16 @@ static void SampTickRemoteVehicles(void)
     }
 }
 
-static void SampTickRemotePeds(bool actors)
+static float SampSnapGroundZ(float x, float y, float z)
 {
+    bool found = false;
+    float groundZ = CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found, NULL);
+    return found ? groundZ : z;
+}
+
+static void SampTickRemotePeds(bool actors, unsigned long long now)
+{
+    const float degToRad = 0.017453292519943295f;
     int count = actors ? SAMP_MAX_ACTORS : SAMP_MAX_PLAYERS;
     for (int i = 0; i < count; ++i)
     {
@@ -536,27 +548,36 @@ static void SampTickRemotePeds(bool actors)
         }
         float *lastPos = actors ? sampActorPos[i] : sampPlayerPos[i];
         float &lastAngle = actors ? sampActorAngle[i] : sampPlayerAngle[i];
+        float headingRad = angle * degToRad;
         if (slot == NULL)
         {
             if (!SampLoadPedModel(skin))
                 continue;
+            float groundZ = SampSnapGroundZ(pos[0], pos[1], pos[2]) + 0.05f;
             CCivilianPed *ped = new CCivilianPed(PEDTYPE_CIVMALE, (UInt32)skin);
-            ped->SetPosition(CVector(pos[0], pos[1], pos[2]));
-            ped->SetHeading(angle);
+            ped->SetPosition(CVector(pos[0], pos[1], groundZ));
+            ped->SetHeading(headingRad);
             ped->SetCharCreatedBy(MISSION_CHAR);
-            if (actors)
-                ped->GetPedIntelligence()->AddTaskDefault(
-                    new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
+            ped->GetPedIntelligence()->AddTaskDefault(
+                new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
             CWorld::Add(ped);
             slot = ped;
             for (int k = 0; k < 3; ++k)
                 lastPos[k] = pos[k];
             lastAngle = angle;
+            if (!actors)
+            {
+                for (int k = 0; k < 3; ++k)
+                    sampPlayerTarget[i][k] = pos[k];
+                sampPlayerLastChangeMs[i] = now;
+                sampPlayerMoveState[i] = PEDMOVE_STILL;
+            }
             char line[128];
             snprintf(line, sizeof(line), "created remote %s id=%d skin=%d", actors ? "actor" : "player", i, skin);
             SampLog(line);
+            continue;
         }
-        else
+        if (actors)
         {
             bool moved = false;
             for (int k = 0; k < 3; ++k)
@@ -568,12 +589,99 @@ static void SampTickRemotePeds(bool actors)
                 moved = true;
             if (moved)
             {
-                slot->SetPosition(CVector(pos[0], pos[1], pos[2]));
-                slot->SetHeading(angle);
+                float groundZ = SampSnapGroundZ(pos[0], pos[1], pos[2]) + 0.05f;
+                slot->SetPosition(CVector(pos[0], pos[1], groundZ));
+                slot->SetHeading(headingRad);
                 for (int k = 0; k < 3; ++k)
                     lastPos[k] = pos[k];
                 lastAngle = angle;
             }
+            continue;
+        }
+
+        // Remote players drive a real game ped: a go-to task walks with the
+        // model's own animation and physics instead of teleporting each update.
+        int moveState = sampPlayerMoveState[i];
+        float dx = pos[0] - lastPos[0];
+        float dy = pos[1] - lastPos[1];
+        float dist2d = sqrtf(dx * dx + dy * dy);
+        bool newTarget = false;
+        float speed = 0.0f;
+        if (dist2d > 0.02f)
+        {
+            unsigned long long elapsed = now - sampPlayerLastChangeMs[i];
+            if (elapsed < 1)
+                elapsed = 1;
+            speed = dist2d * 1000.0f / (float)elapsed;
+            if (speed < 0.15f)
+                moveState = PEDMOVE_STILL;
+            else if (speed >= 3.2f)
+                moveState = PEDMOVE_SPRINT;
+            else if (speed >= 1.7f)
+                moveState = PEDMOVE_RUN;
+            else
+                moveState = PEDMOVE_WALK;
+            sampPlayerTarget[i][0] = pos[0] + dx * 0.5f;
+            sampPlayerTarget[i][1] = pos[1] + dy * 0.5f;
+            sampPlayerTarget[i][2] = pos[2];
+            sampPlayerLastChangeMs[i] = now;
+            for (int k = 0; k < 3; ++k)
+                lastPos[k] = pos[k];
+            lastAngle = angle;
+            newTarget = true;
+        }
+        else if (now - sampPlayerLastChangeMs[i] > 500)
+        {
+            moveState = PEDMOVE_STILL;
+        }
+        if (moveState != sampPlayerMoveState[i])
+        {
+            newTarget = true;
+            char line[160];
+            snprintf(line, sizeof(line), "remote ped id=%d move state %d -> %d (speed %.2f m/s)", i,
+                     sampPlayerMoveState[i], moveState, speed);
+            SampLog(line);
+        }
+        sampPlayerMoveState[i] = moveState;
+
+        CTask *task = slot->GetPedIntelligence()->GetTaskDefault();
+        if (moveState == PEDMOVE_STILL)
+        {
+            if (task == NULL || task->GetTaskType() != CTaskTypes::TASK_SIMPLE_STAND_STILL)
+            {
+                slot->GetPedIntelligence()->AddTaskDefault(
+                    new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), true);
+            }
+            slot->SetHeading(headingRad);
+        }
+        else
+        {
+            CVector target(sampPlayerTarget[i][0], sampPlayerTarget[i][1], sampPlayerTarget[i][2]);
+            if (task != NULL && task->GetTaskType() == CTaskTypes::TASK_COMPLEX_GO_TO_POINT_AND_STAND_STILL)
+            {
+                CTaskComplexGoToPointAndStandStill *goTo = (CTaskComplexGoToPointAndStandStill *)task;
+                goTo->SetMoveState(moveState);
+                if (newTarget)
+                    goTo->SetTarget(target, 0.4f, 1.0f, true);
+            }
+            else
+            {
+                slot->GetPedIntelligence()->AddTaskDefault(
+                    new CTaskComplexGoToPointAndStandStill(moveState, target, 0.4f, 1.0f, false, false), true);
+            }
+        }
+
+        // Keep the ped close to the server position. Small differences are the
+        // normal task movement; a large jump means it fell behind or hit a wall.
+        const CVector &pedPos = slot->GetPosition();
+        float ex = pedPos.x - pos[0];
+        float ey = pedPos.y - pos[1];
+        float snapDist = moveState == PEDMOVE_STILL ? 0.5f : 2.5f;
+        if (ex * ex + ey * ey > snapDist * snapDist)
+        {
+            float groundZ = SampSnapGroundZ(pos[0], pos[1], pos[2]) + 0.05f;
+            slot->SetPosition(CVector(pos[0], pos[1], groundZ));
+            slot->SetHeading(headingRad);
         }
     }
 }
@@ -585,8 +693,8 @@ static void SampTickRemote(unsigned long long now)
         return;
     lastRemote = now;
     SampTickRemoteVehicles();
-    SampTickRemotePeds(true);
-    SampTickRemotePeds(false);
+    SampTickRemotePeds(true, now);
+    SampTickRemotePeds(false, now);
 }
 
 // Apply the SA-MP state to the game and send the local on-foot sync.
