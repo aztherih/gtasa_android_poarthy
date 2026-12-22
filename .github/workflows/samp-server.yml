@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 env:
   OMP_VERSION: v1.6.7.3218
@@ -77,23 +76,33 @@ jobs:
         run: ./build/samp/samp_test_client "$TS_IP" 7777 TailscaleProbe
 
       - name: Publish connection details
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          BODY=$(printf '%s\n' \
-            "## SA-MP test server is up" "" \
-            "- Address: \`${TS_IP}:7777\`" \
-            "- Server name: GTASA port SA-MP test server" \
-            "- Password: none" \
-            "- Gamemode: samp_test (0 Vehicle Playground, 1 NPC Showcase, 2 Deathmatch, 3 Free Roam)" \
-            "- Runtime: ${{ inputs.duration_minutes }} minutes (job ends after that)" \
-            "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "" \
-            "Join the same tailnet, then connect to the address above.")
-          echo "$BODY" >> "$GITHUB_STEP_SUMMARY"
-          ISSUE_URL=$(gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "SA-MP test server is up (run ${GITHUB_RUN_NUMBER})" --body "$BODY")
-          echo "ISSUE_NUM=${ISSUE_URL##*/}" >> "$GITHUB_ENV"
-          echo "Server address: ${TS_IP}:7777 (issue #${ISSUE_URL##*/})"
+          {
+            echo "address=${TS_IP}:7777"
+            echo "port=7777"
+            echo "server_name=GTASA port SA-MP test server"
+            echo "password=none"
+            echo "gamemode=samp_test (0 Vehicle Playground, 1 NPC Showcase, 2 Deathmatch, 3 Free Roam)"
+            echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "runtime_minutes=${{ inputs.duration_minutes }}"
+            echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } | tee server-address.txt
+          {
+            echo "## SA-MP test server is up"
+            echo ""
+            sed 's/^/- /' server-address.txt
+            echo ""
+            echo "Join the same tailnet, then connect to the address above."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "SERVER_ADDRESS=${TS_IP}:7777" >> "$GITHUB_ENV"
+          echo "::notice title=SA-MP test server address::${TS_IP}:7777"
+
+      - name: Upload server address
+        uses: actions/upload-artifact@v4
+        with:
+          name: samp-server-address
+          path: server-address.txt
+          if-no-files-found: error
 
       - name: Keep server alive
         run: |
@@ -116,16 +125,6 @@ jobs:
       - name: Stop server
         if: always()
         run: kill "$(cat server.pid)" 2>/dev/null || true
-
-      - name: Mark server stopped in the issue
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -n "$ISSUE_NUM" ]; then
-            gh issue comment "$ISSUE_NUM" --repo "$GITHUB_REPOSITORY" \
-              --body "Server stopped: the run finished or was cancelled. Logs: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          fi
 
       - name: Upload logs
         if: always()
