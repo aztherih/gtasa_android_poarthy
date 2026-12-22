@@ -271,3 +271,38 @@ Verified on GitHub Actions (run 50938865939): APK build succeeded, and `libmain.
 `PortSampConnect/Disconnect/SendChat/Process/GetStatus/PopChat`. Not yet checked on a
 phone: the panel itself, a real device connecting to the Tailscale test server, and
 anything after chat (class selection, spawn, player sync).
+
+## 10. Logging, test gamemode, update fixes (2026-12-22)
+
+- Client logging: `SampClient::Log` reports connect/state changes, every connection
+  packet, `PlayerConnect`/`PlayerJoin`/`PlayerInit` fields, chat in/out, RPC send
+  results, timeouts and a 5-second stats line with ping and packet-id counts. The bridge
+  (`samp_bridge.cpp`) adds timestamps and writes each line to stderr (-> `port.log` and
+  logcat), `<user folder>/samp.log`, and a 400-line ring buffer. The in-game SA-MP dialog
+  has a `Log` button that shows those lines live (`nativeSampPopLog`).
+- Test gamemode `test-server/gamemode/samp_test.pwn`: 4 modes chosen by class or
+  `/mode 0-3` (0 Vehicle Playground, 1 NPC Showcase, 2 Deathmatch, 3 Free Roam), 25
+  static vehicles, 10 animated actors at Unity Station, 5 NPC-driven trains using the
+  package recordings. Every callback and command is logged with the `[SAMPTEST]` prefix.
+  `test-server/build-gamemode.sh` compiles it with the package's `qawno/pawncc`.
+  Server config turns on `log_deaths` and `log_queries` too; `max_bots` is 8.
+- `samp-server.yml`: duration up to 360 minutes, compiles and starts `samp_test`,
+  uploads `samp-server-address` (address file) right after the probe so the address can
+  be read while the run is still going (GitHub issues are disabled on the fork).
+- APK updates: `versionCode = 26010505 + BUILD_NUMBER` (the Actions run number) so every
+  build is newer than the last. Signing is still the fork's sideload key
+  (`CN=GTA SA Port`, SHA-256
+  `04b620fb5b86cc6dee722bacb01437ceb4e8317eaf8e3283503d4065fe97e81d`) because the fork
+  has no `SIGNING_*` secrets; the upstream release 26.1.2 is signed with
+  `CN=GTA SA Port Touch, O=Morethy` (SHA-256
+  `ceef78e52d8532c6be6d0d782af3780978faef6f9119f0aedffea49c45c41587`), so a sideload
+  build cannot update an upstream install in place. Setting the four `SIGNING_*` secrets
+  on the fork fixes that. `workflow_dispatch` also accepts `app_id_suffix` (e.g. `samp`)
+  to build `mu.alma.gtasa.port.samp`, which installs next to the existing app.
+
+Verified on GitHub Actions: run 50948620709 (APK build success with the bumped
+versionCode; APK file `GTA-SA-Port-poarthy-26.1.6-samp-7.apk`), run 50948620578
+(gamemode compiles; open.mp starts `samp_test` with 25 vehicles, 10 actors and 5 NPC
+trains; the protocol probe joins, chats and gets the echo). Tailscale test server run
+50949128936 published address `100.111.42.16:7777` for 300 minutes. The APK was not run
+on a phone; the log dialog and a device join are still unverified.

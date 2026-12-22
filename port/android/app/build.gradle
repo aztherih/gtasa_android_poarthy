@@ -8,6 +8,9 @@ def hasReleaseSigning = releaseStore != null && !releaseStore.isEmpty()
 // as an update of an already installed build.
 def buildNumberEnv = System.getenv('BUILD_NUMBER')
 def buildNumber = (buildNumberEnv != null && buildNumberEnv ==~ /\d+/) ? buildNumberEnv.toInteger() : 0
+// Optional: empty = normal app id; "samp" = mu.alma.gtasa.port.samp (installs next to the app).
+def appIdSuffix = System.getenv('APP_ID_SUFFIX')
+def appId = (appIdSuffix != null && !appIdSuffix.trim().isEmpty()) ? "mu.alma.gtasa.port.${appIdSuffix.trim()}" : 'mu.alma.gtasa.port'
 def cmakeArguments = ['-DANDROID_STL=c++_static']
 if (System.getenv('USE_CCACHE') == '1') {
     cmakeArguments << '-DCMAKE_C_COMPILER_LAUNCHER=ccache'
@@ -20,7 +23,7 @@ android {
     ndkVersion '26.1.10909125'
 
     defaultConfig {
-        applicationId 'mu.alma.gtasa.port'
+        applicationId appId
         minSdk 24
         targetSdk 34
         versionCode 26010505 + buildNumber

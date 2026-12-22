@@ -2,6 +2,11 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      app_id_suffix:
+        description: 'Optional package id suffix: empty for the normal app (mu.alma.gtasa.port), "samp" to install next to it as mu.alma.gtasa.port.samp'
+        required: false
+        default: ''
   push:
     branches: [main, samp-client]
     paths:
@@ -22,6 +27,7 @@ env:
   CCACHE_COMPRESSLEVEL: '6'
   # bumped into versionCode by app/build.gradle
   BUILD_NUMBER: ${{ github.run_number }}
+  APP_ID_SUFFIX: ${{ inputs.app_id_suffix }}
 
 jobs:
   apk:
@@ -175,6 +181,7 @@ jobs:
             echo "## Android build"
             echo ""
             echo "- APK: \`${{ steps.name_apk.outputs.apk_name }}\`"
+            echo "- applicationId: \`mu.alma.gtasa.port${APP_ID_SUFFIX:+.$APP_ID_SUFFIX}\`"
             echo "- versionCode: \`$((${BUILD_NUMBER} + 26010505))\` (bumped by run number ${BUILD_NUMBER})"
             echo "- Signing: ${APK_SIGNING}"
             echo "\`\`\`"
