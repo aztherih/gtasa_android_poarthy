@@ -2,7 +2,7 @@
 
 Date: 2026-12-21
 Branch: `samp-client` (from `crash-diagnostics` at `dfc082e2f`)
-Status: research only. No client code and no CI build were started in this step.
+Status: Phase 0 done (see section 8). Client code: `port/linux/platform/samp/`.
 
 ## 1. Verdict
 
@@ -208,8 +208,45 @@ Proceed in this order:
 
 Open questions for the user before implementation:
 
-- Tailscale auth key (or preferred tunnel) for a joinable CI test server; otherwise the
-  server stays inside CI self-tests.
 - Whether `samp-client` should stay on this fork under the existing package/version
   scheme or become a separate app/release.
 - Priority order for Phase 2/3 features after minimal playable sync.
+
+## 8. Phase 0 result (2026-12-22)
+
+Branch `samp-client`, fork `aztherih/gtasa_android_poarthy` (default branch set to
+`samp-client` so manual workflows can be dispatched).
+
+What is in place:
+
+- `port/linux/platform/samp/`: `samp_protocol.h` (SA-MP 0.3.7 RPC ids and version),
+  `samp_client.{h,cpp}` (RakNet client build, open.mp auth key, connection handshake,
+  `RPC_PlayerConnect`, `RPC_PlayerJoin`, `RPC_PlayerInit` parse, `RPC_SendClientMessage`,
+  chat send/receive), `samp_test_client.cpp` (Linux CLI test), `CMakeLists.txt`,
+  `fetch-raknet.sh` (pins openmultiplayer/RakNet `b4d5d68`), and `test-server/config.json`
+  (open.mp v1.6.7.3218, `announce: false`, 0.3.7 clients allowed, gungame gamemode).
+- `port/android/app/src/main/AndroidManifest.xml`: adds `INTERNET` and
+  `ACCESS_NETWORK_STATE`.
+- `.github/workflows/android.yml`: builds on `samp-client` too; if `SIGNING_KEYSTORE_BASE64`
+  is absent it signs with the repository sideload key instead of failing.
+- `.github/workflows/samp-ci.yml`: downloads open.mp v1.6.7.3218, builds the Linux test
+  client, starts open.mp on localhost, runs the client; second job builds RakNet for
+  Android arm64-v8a with NDK 26.1.
+- `.github/workflows/samp-server.yml`: manual workflow (input `duration_minutes`, 1-120).
+  Joins the tailnet with the `TS_AUTHKEY` secret, starts open.mp, probes it over the
+  tailnet IP with the test client, prints the address in the job summary, then keeps the
+  server up for the requested time.
+
+Verified on GitHub Actions (run 50936328951 and run 50936784505):
+
+- Localhost against open.mp v1.6.7.3218: connect, auth key, `PlayerConnect`, `PlayerInit`
+  (server name, time 12, weather 10), five `SendClientMessage` welcome lines, chat echo
+  via RPC 101, disconnect. Server log shows join, chat and part lines.
+- RakNet client library builds for arm64-v8a.
+- Tailscale test server: probe connected over the tailnet interface (100.x IP), joined,
+  chatted and left; run finished with success after the hold time.
+- Android APK workflow succeeded on the fork using the sideload key fallback.
+
+The SAMP module is not linked into `libmain.so` yet. Phase 1 next: show connect/chat UI
+from the game, link `samp_client.cpp` and `libraknet.a` into the Android build, and drive
+local player sync from the port.
