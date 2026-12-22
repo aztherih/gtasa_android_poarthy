@@ -338,8 +338,10 @@ on a phone; the log dialog and a device join are still unverified.
 - Game loop (`PortSampTick` in `osw_linux.cpp`): creates the local ped from the
   spawn/class info (skin, position, heading), applies teleport/health/armour/skin/
   interior changes, fixed or behind camera, clock and weather, and sends on-foot
-  sync every 50 ms. Remote players, vehicles and actors are stored in the client
-  and exposed through the bridge; the game-side creation is the next step.
+  sync every 50 ms. Remote players, vehicles and actors from the stream-in RPCs
+  are created in the world (vehicles through `CCarCtrl::CreateCarForScript`,
+  players/actors as `CCivilianPed`) and updated every 150 ms from server sync;
+  stream-out removes them again.
 - Java: `GameActivity` connects automatically to the server passed by the launcher,
   shows a status badge, a chat overlay, a Chat button/dialog, the SA-MP settings/log
   dialog and a class bar (`Class 1..N` plus `Spawn`) while the server waits for a
