@@ -45,7 +45,7 @@ new const gNpcNames[TEST_NPC_COUNT][] = {
     "TestNpc5"
 };
 
-new const gNpcSkin[TEST_NPC_COUNT] = {7, 10, 23, 29, 60, 86};
+new const gNpcSkin[TEST_NPC_COUNT] = {7, 10, 23, 29, 60, 88};
 
 new const Float:gNpcWaypoints[TEST_NPC_COUNT][2][3] = {
     {{-1288.0, 2508.0, 87.05}, {-1288.0, 2520.0, 87.05}},

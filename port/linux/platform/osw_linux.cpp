@@ -45,6 +45,7 @@ extern "C" void PortSampProcess(void);
 #include "Animation/CutsceneMgr.h"
 #include "Core/Camera.h"
 #include "Core/ModelIds.h"
+#include "ModelInfo/ModelInfo.h"
 #include "ModelInfo/VehicleModelInfo.h"
 #include "Vehicles/Vehicle.h"
 #include "win/GameState.h"
@@ -261,6 +262,16 @@ extern "C" void PortSampLoadWorldScene(void)
     }
 }
 
+// A model id is safe for CStreaming::RequestModel only when its model info exists.
+// RequestModel reads CModelInfo::GetModelInfo(index) without a null check, so an id
+// that is missing from peds.ide or vehicles.ide would crash the game.
+static bool SampHasModelInfo(int model)
+{
+    if (model < 0 || model >= NUM_MODEL_INFOS)
+        return false;
+    return CModelInfo::GetModelInfo(model) != NULL;
+}
+
 // Swap the local player's skin (model 0 is the special CJ player model).
 static void SampApplySkin(CPlayerPed *ped, int skin)
 {
@@ -299,6 +310,12 @@ static void SampApplySkin(CPlayerPed *ped, int skin)
         CClothes::RebuildPlayer(ped, false);
         snprintf(line, sizeof(line), "skin 0: rebuilt CJ clothes model (model=%d rw=%p)", (int)ped->m_nModelIndex,
                  (void *)ped->GetRwObject());
+        SampLog(line);
+        return;
+    }
+    if (!SampHasModelInfo(model))
+    {
+        snprintf(line, sizeof(line), "skin model %d has no model info (peds.ide); keeping current skin", (int)model);
         SampLog(line);
         return;
     }
@@ -374,13 +391,29 @@ static float sampActorAngle[SAMP_MAX_ACTORS];
 
 static bool SampLoadPedModel(int skin)
 {
+    static int lastWarnedSkin = -1;
     if (skin < 0)
         skin = 0;
     if (skin == 0)
         CStreaming::RequestSpecialModel(0, "player",
                                         STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
     else
+    {
+        if (!SampHasModelInfo(skin))
+        {
+            if (skin != lastWarnedSkin)
+            {
+                char line[160];
+                snprintf(line, sizeof(line), "remote ped skin %d has no model info (peds.ide); skipping this ped",
+                         skin);
+                SampLog(line);
+                lastWarnedSkin = skin;
+            }
+            return false;
+        }
+        lastWarnedSkin = -1;
         CStreaming::RequestModel(skin, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+    }
     CStreaming::LoadAllRequestedModels(false);
     return CStreaming::HasModelLoaded(skin);
 }
@@ -405,6 +438,21 @@ static void SampTickRemoteVehicles(void)
         }
         if (vehicle == NULL)
         {
+            static int lastWarnedVehicleModel = -1;
+            if (!SampHasModelInfo(info.model))
+            {
+                if (info.model != lastWarnedVehicleModel)
+                {
+                    char line[160];
+                    snprintf(line, sizeof(line),
+                             "remote vehicle id=%d model=%d has no model info (vehicles.ide); skipping", i,
+                             info.model);
+                    SampLog(line);
+                    lastWarnedVehicleModel = info.model;
+                }
+                continue;
+            }
+            lastWarnedVehicleModel = -1;
             CStreaming::RequestModel(info.model, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
             CStreaming::LoadAllRequestedModels(false);
             if (!CStreaming::HasModelLoaded(info.model))
