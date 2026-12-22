@@ -355,7 +355,9 @@ static void PortSampTick(void)
             }
             if (u.interiorSerial != lastInterior)
             {
-                ped->m_nAreaCode = (uint8)u.interior;
+                CGame::currArea = u.interior;
+                CStreaming::RemoveBuildingsNotInArea(u.interior);
+                ped->SetAreaCode((uint8)u.interior);
                 lastInterior = u.interiorSerial;
             }
             if (u.spawnSerial != lastSpawn && u.spawned)
