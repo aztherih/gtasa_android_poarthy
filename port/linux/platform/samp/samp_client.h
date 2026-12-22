@@ -48,6 +48,7 @@ struct SampRemotePlayer
     float vel[3];
     float angle;
     unsigned int colour;
+    unsigned int serial;
 };
 
 struct SampRemoteVehicle

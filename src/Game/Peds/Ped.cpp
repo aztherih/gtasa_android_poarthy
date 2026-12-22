@@ -1069,12 +1069,19 @@ void CPed::SetMoveAnim()
         SetMoveAnimSpeed(pAnim);
 }
 
+// Server-driven remote SA-MP peds: 0 means use the normal animation speed.
+extern "C" float PortSampGetPedAnimSpeed(void *ped);
+
 // PC divides by 32767 where Android has 65535. Without the brackets, cl folds 0.4 and 1/32767 into one constant
 void CPed::SetMoveAnimSpeed(CAnimBlendAssociation *pAnim)
 {
     if (CharCreatedBy == MISSION_CHAR)
     {
-        pAnim->SetSpeed(1.0f + CLAMP(m_ik.GetSlopeAngle(), -0.3f, 0.3f));
+        const float remoteSpeed = PortSampGetPedAnimSpeed(this);
+        if (remoteSpeed > 0.01f)
+            pAnim->SetSpeed(remoteSpeed);
+        else
+            pAnim->SetSpeed(1.0f + CLAMP(m_ik.GetSlopeAngle(), -0.3f, 0.3f));
     }
     else
     {

@@ -201,7 +201,10 @@ void SampClient::ResetWorldState()
     remoteVehicleEpoch_ = 0;
     remoteActorEpoch_ = 0;
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+    {
         remotePlayers_[i].active = false;
+        remotePlayers_[i].serial = 0;
+    }
     for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
         remoteVehicles_[i].active = false;
     for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
@@ -1198,6 +1201,7 @@ void SampClient::HandlePlayerStreamIn(RPCParameters* params)
     p.vel[2] = 0.0f;
     p.angle = angle;
     p.colour = colour;
+    p.serial++;
     remotePlayerEpoch_++;
     Log("RPC_PlayerStreamIn (32): id=%u team=%u skin=%u pos=%.1f,%.1f,%.1f", (unsigned)id, (unsigned)team,
         (unsigned)skin, pos[0], pos[1], pos[2]);
@@ -1412,6 +1416,7 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     p.vel[0] = vel[0];
     p.vel[1] = vel[1];
     p.vel[2] = vel[2];
+    p.serial++;
     const float heading =
         -(float)(atan2(qx * qy + qz * qw, 0.5f - qx * qx - qz * qz) * 57.29577951308232);
     p.angle = heading;

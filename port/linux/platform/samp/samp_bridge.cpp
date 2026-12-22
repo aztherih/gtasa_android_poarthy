@@ -417,6 +417,7 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     out->vel[2] = p.vel[2];
     out->angle = p.angle;
     out->colour = p.colour;
+    out->serial = p.serial;
     int active = out->active;
     pthread_mutex_unlock(&g_mutex);
     return active;
