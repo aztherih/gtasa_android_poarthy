@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compile the SA-MP test gamemode with the Pawn compiler bundled in the open.mp server package.
+# Compile every SA-MP test gamemode with the Pawn compiler bundled in open.mp.
 # Usage: sh port/linux/platform/samp/test-server/build-gamemode.sh <open.mp Server dir>
 set -eu
 
@@ -11,14 +11,20 @@ if [ ! -x "$server/qawno/pawncc" ]; then
   exit 1
 fi
 
-cp "$here/gamemode/samp_test.pwn" "$server/gamemodes/samp_test.pwn"
-rm -f "$server/gamemodes/samp_test.amx"
+if [ ! -d "$server/gamemodes" ]; then
+  mkdir -p "$server/gamemodes"
+fi
 
-(
-  cd "$server/qawno"
-  LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    ./pawncc -i=include -o=../gamemodes/samp_test ../gamemodes/samp_test.pwn
-)
-
-test -f "$server/gamemodes/samp_test.amx"
-echo "compiled $server/gamemodes/samp_test.amx"
+for src in "$here"/gamemode/*.pwn; do
+  name="$(basename "$src" .pwn)"
+  cp "$src" "$server/gamemodes/$name.pwn"
+  rm -f "$server/gamemodes/$name.amx"
+  echo "compiling $name"
+  (
+    cd "$server/qawno"
+    LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+      ./pawncc -i=include -o="../gamemodes/$name" "../gamemodes/$name.pwn"
+  )
+  test -f "$server/gamemodes/$name.amx"
+  echo "compiled $server/gamemodes/$name.amx"
+done

@@ -71,6 +71,7 @@ set(OPENMP_CLIENT_BUILD ON CACHE BOOL "" FORCE)
 add_subdirectory("${RAKNET_DIR}" "${CMAKE_BINARY_DIR}/raknet" EXCLUDE_FROM_ALL)
 add_library(gtasa_samp STATIC
     "${REPO_ROOT}/port/linux/platform/samp/samp_client.cpp"
+    "${REPO_ROOT}/port/linux/platform/samp/samp_features.cpp"
     "${REPO_ROOT}/port/linux/platform/samp/samp_bridge.cpp")
 target_include_directories(gtasa_samp PUBLIC "${REPO_ROOT}/port/linux/platform/samp")
 target_include_directories(gtasa_samp PRIVATE

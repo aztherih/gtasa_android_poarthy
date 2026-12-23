@@ -10,7 +10,10 @@
 #define LOG_TAG "[SAMPTEST] "
 
 #define TEST_CAR_COUNT 2
-#define TEST_NPC_COUNT 6
+#define TEST_WALKING_NPC_COUNT 6
+#define TEST_NPC_COUNT 7
+#define TEST_CAR_NPC 6
+#define TEST_UI_DIALOG 400
 
 new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 355.0};
 
@@ -42,10 +45,11 @@ new const gNpcNames[TEST_NPC_COUNT][] = {
     "TestNpc2",
     "TestNpc3",
     "TestNpc4",
-    "TestNpc5"
+    "TestNpc5",
+    "CarNpc"
 };
 
-new const gNpcSkin[TEST_NPC_COUNT] = {7, 10, 23, 29, 60, 88};
+new const gNpcSkin[TEST_NPC_COUNT] = {7, 10, 23, 29, 60, 88, 29};
 
 // Keep all paths on the open sand south of the spawn point. The old paths
 // crossed the building wall near the parked cars.
@@ -55,7 +59,8 @@ new const Float:gNpcWaypoints[TEST_NPC_COUNT][2][3] = {
     {{-1292.0, 2504.0, 87.05}, {-1292.0, 2511.0, 87.05}},
     {{-1289.0, 2512.0, 87.05}, {-1289.0, 2505.0, 87.05}},
     {{-1286.0, 2504.0, 87.05}, {-1286.0, 2511.0, 87.05}},
-    {{-1283.0, 2512.0, 87.05}, {-1283.0, 2505.0, 87.05}}
+    {{-1283.0, 2512.0, 87.05}, {-1283.0, 2505.0, 87.05}},
+    {{-1290.0, 2504.0, 87.05}, {-1290.0, 2520.0, 87.05}}
 };
 
 new gNpcs[TEST_NPC_COUNT];
@@ -64,6 +69,9 @@ new gNpcStarted[TEST_NPC_COUNT];
 new gNpcWaypoint[TEST_NPC_COUNT];
 new gNpcCount = 0;
 new gNpcSpawnedCount = 0;
+new gHitCooldown[TEST_NPC_COUNT];
+new gPickup;
+new Text:gHintText;
 
 // ---- players ---------------------------------------------------------------
 
@@ -152,6 +160,15 @@ public OnGameModeInit()
     }
     printf(LOG_TAG "NPCs created: %d of %d", gNpcCount, TEST_NPC_COUNT);
 
+    gPickup = CreatePickup(1240, 1, -1292.0, 2515.0, 87.5, -1);
+    gHintText = TextDrawCreate(18.0, 22.0, "GTASA SA-MP TEST");
+    TextDrawLetterSize(gHintText, 0.35, 1.05);
+    TextDrawColor(gHintText, 0xF3D27AFF);
+    TextDrawSetOutline(gHintText, 1);
+    TextDrawBackgroundColor(gHintText, 0xAA101418);
+    TextDrawUseBox(gHintText, 0);
+    Create3DTextLabel("Server 3D label", 0xF3D27AFF, -1292.0, 2518.0, 88.0, 40.0, 0, 1);
+
     SetTimer("SampNpcPatrol", 1000, true);
     SetTimer("SampStatusLog", 30000, true);
     printf(LOG_TAG "OnGameModeInit: done (vehicles=%d npcs=%d)", gCarCount, gNpcCount);
@@ -194,7 +211,17 @@ public SampNpcPatrol()
         if (NPC_IsMoving(gNpcs[i]))
             continue;
         gNpcWaypoint[i] = (gNpcWaypoint[i] + 1) % 2;
-        MoveNpcToWaypoint(gNpcs[i], i);
+        if (i == TEST_CAR_NPC)
+        {
+            if (gCars[0] == INVALID_VEHICLE_ID)
+                continue;
+            NPC_Move(gNpcs[i], gNpcWaypoints[i][gNpcWaypoint[i]][0], gNpcWaypoints[i][gNpcWaypoint[i]][1],
+                gNpcWaypoints[i][gNpcWaypoint[i]][2], NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+        }
+        else
+        {
+            MoveNpcToWaypoint(gNpcs[i], i);
+        }
     }
     return 1;
 }
@@ -207,8 +234,8 @@ public OnPlayerConnect(playerid)
     printf(LOG_TAG "OnPlayerConnect: player=%d name='%s' players=%d", playerid, name, gPlayerCount);
 
     SendClientMessage(playerid, 0xFFD700FF, "Welcome to the GTASA SA-MP test server!");
-    SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars (Infernus, Elegy) and 6 walking NPCs.");
-    SendClientMessage(playerid, 0xFFFFFFFF, "/pos = show your coordinates, /help = commands.");
+    SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars, 6 walking NPCs and 1 NPC driving a car.");
+    SendClientMessage(playerid, 0xFFFFFFFF, "/ui = menu, /pos = coordinates, /help = commands.");
     SetPlayerColor(playerid, 0x33AA33FF);
     return 1;
 }
@@ -253,7 +280,12 @@ public OnPlayerSpawn(playerid)
     GivePlayerWeapon(playerid, WEAPON_FIST, 0);
     GivePlayerWeapon(playerid, WEAPON_COLT45, 200);
 
-    SendClientMessage(playerid, 0xFFD700FF, "Test scene: 2 cars (Infernus, Elegy) and 6 walking NPCs.");
+    TextDrawShowForPlayer(playerid, gHintText);
+    SetPlayerMapIcon(playerid, 1, -1290.0, 2514.0, 87.5, 0, 0xF3D27AFF, MAPICON_LOCAL);
+    GameTextForPlayer(playerid, "GTASA SA-MP Test", 3500, 3);
+
+    SendClientMessage(playerid, 0xFFD700FF, "Test scene: 2 cars, 6 walking NPCs and 1 NPC in a car.");
+    SendClientMessage(playerid, 0xFFFFFFFF, "/ui = dialog UI, /game = game text, /anim = animation, /lock = lock the Infernus.");
     printf(LOG_TAG "OnPlayerSpawn: player=%d pos=%.2f,%.2f,%.2f", playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
     return 1;
 }
@@ -320,8 +352,8 @@ public OnPlayerCommandText(playerid, cmdtext[])
 
     if (strcmp(cmdtext, "/help", true) == 0)
     {
-        SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars (Infernus, Elegy) and 6 walking NPCs.");
-        SendClientMessage(playerid, 0xFFFFFFFF, "/pos = show your coordinates in chat and the server log");
+        SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars, 6 walking NPCs and 1 NPC driving a car.");
+        SendClientMessage(playerid, 0xFFFFFFFF, "/pos /ui /game /anim /stopanim /lock /unlock = test commands");
         return 1;
     }
     if (strcmp(cmdtext, "/pos", true) == 0)
@@ -332,7 +364,149 @@ public OnPlayerCommandText(playerid, cmdtext[])
         SendClientMessage(playerid, 0xFFD700FF, "Position: %.3f, %.3f, %.3f", x, y, z);
         return 1;
     }
+    if (strcmp(cmdtext, "/ui", true) == 0)
+    {
+        ShowPlayerDialog(playerid, TEST_UI_DIALOG, DIALOG_STYLE_LIST, "Test menu",
+            "Game text\nWeapons and animation\nCheckpoint\nLock car\nUnlock car", "Select", "Close");
+        return 1;
+    }
+    if (strcmp(cmdtext, "/game", true) == 0)
+    {
+        GameTextForPlayer(playerid, "Server game text", 3000, 3);
+        return 1;
+    }
+    if (strcmp(cmdtext, "/anim", true) == 0)
+    {
+        ApplyAnimation(playerid, "PED", "IDLE_CHAT", 4.0, 1, 0, 0, 0, 0, 1);
+        return 1;
+    }
+    if (strcmp(cmdtext, "/stopanim", true) == 0)
+    {
+        ClearAnimations(playerid);
+        return 1;
+    }
+    if (strcmp(cmdtext, "/lock", true) == 0)
+    {
+        if (gCarCount > 0)
+            SetVehicleParamsEx(gCars[0], 1, 1, 0, 1, 0, 0, 0);
+        return 1;
+    }
+    if (strcmp(cmdtext, "/unlock", true) == 0)
+    {
+        if (gCarCount > 0)
+            SetVehicleParamsEx(gCars[0], 1, 1, 0, 0, 0, 0, 0);
+        return 1;
+    }
     return 0;
+}
+
+public OnPlayerDialogResponse(playerid, dialogid, response, listitem, inputtext[])
+{
+    printf(LOG_TAG "OnPlayerDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
+        response, listitem, inputtext);
+    if (dialogid == TEST_UI_DIALOG && response)
+    {
+        switch (listitem)
+        {
+            case 0:
+                GameTextForPlayer(playerid, "Server game text", 3000, 3);
+            case 1:
+                ResetPlayerWeapons(playerid);
+                GivePlayerWeapon(playerid, WEAPON_DEAGLE, 50);
+                SetPlayerArmedWeapon(playerid, WEAPON_DEAGLE);
+                ApplyAnimation(playerid, "PED", "IDLE_CHAT", 4.0, 1, 0, 0, 0, 0, 1);
+            case 2:
+                SetPlayerCheckpoint(playerid, -1292.0, 2508.0, 87.5, 3.0);
+            case 3:
+                if (gCarCount > 0)
+                    SetVehicleParamsEx(gCars[0], 1, 1, 0, 1, 0, 0, 0);
+            case 4:
+                if (gCarCount > 0)
+                    SetVehicleParamsEx(gCars[0], 1, 1, 0, 0, 0, 0, 0);
+        }
+    }
+    return 1;
+}
+
+public OnPlayerPickUpPickup(playerid, pickupid)
+{
+    printf(LOG_TAG "OnPlayerPickUpPickup: player=%d pickup=%d", playerid, pickupid);
+    SendClientMessage(playerid, 0xFFD700FF, "Server: pickup picked up.");
+    DestroyPickup(pickupid);
+    SetTimer("RespawnTestPickup", 5000, false);
+    return 1;
+}
+
+forward RespawnTestPickup();
+public RespawnTestPickup()
+{
+    gPickup = CreatePickup(1240, 1, -1292.0, 2515.0, 87.5, -1);
+    return 1;
+}
+
+// Server-side NPC vehicle damage. Clients never decide NPC damage.
+public OnPlayerUpdate(playerid)
+{
+    if (GetPlayerState(playerid) != PLAYER_STATE_DRIVER)
+        return 1;
+    new vehicleid = GetPlayerVehicleID(playerid);
+    if (vehicleid == INVALID_VEHICLE_ID)
+        return 1;
+    new Float:vx, Float:vy, Float:vz;
+    GetVehiclePos(vehicleid, vx, vy, vz);
+    for (new i = 0; i < TEST_WALKING_NPC_COUNT; i++)
+    {
+        if (!gNpcSpawned[i] || !NPC_IsValid(gNpcs[i]) || NPC_IsDead(gNpcs[i]))
+            continue;
+        if (gHitCooldown[i] > 0)
+            continue;
+        new Float:nx, Float:ny, Float:nz;
+        NPC_GetPos(gNpcs[i], nx, ny, nz);
+        new Float:dx = vx - nx;
+        new Float:dy = vy - ny;
+        if (dx * dx + dy * dy < 3.0)
+        {
+            new Float:oldHealth = NPC_GetHealth(gNpcs[i]);
+            new Float:health = oldHealth - 34.0;
+            gHitCooldown[i] = 1;
+            SetTimerEx("ClearTestHitCooldown", 700, false, "i", i);
+            printf(LOG_TAG "server hit: player=%d vehicle=%d npc=%d health %.0f -> %.0f", playerid, vehicleid, i,
+                oldHealth, health);
+            if (health <= 0.0)
+            {
+                NPC_Kill(gNpcs[i], playerid, WEAPON_VEHICLE);
+                gNpcSpawned[i] = 0;
+                gNpcStarted[i] = 0;
+                GameTextForAll("Server: NPC hit by vehicle and died", 3000, 3);
+                SetTimerEx("RespawnTestNpc", 4000, false, "i", i);
+            }
+            else
+            {
+                NPC_SetHealth(gNpcs[i], health);
+                GameTextForAll("Server: NPC hit by vehicle", 2000, 3);
+            }
+        }
+    }
+    return 1;
+}
+
+forward ClearTestHitCooldown(i);
+public ClearTestHitCooldown(i)
+{
+    gHitCooldown[i] = 0;
+    return 1;
+}
+
+forward RespawnTestNpc(idx);
+public RespawnTestNpc(idx)
+{
+    if (idx < 0 || idx >= TEST_WALKING_NPC_COUNT || gNpcs[idx] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[idx]))
+        return 0;
+    NPC_SetPos(gNpcs[idx], gNpcWaypoints[idx][0][0], gNpcWaypoints[idx][0][1], gNpcWaypoints[idx][0][2]);
+    NPC_SetFacingAngle(gNpcs[idx], 0.0);
+    NPC_Spawn(gNpcs[idx]);
+    printf(LOG_TAG "RespawnTestNpc: idx=%d", idx);
+    return 1;
 }
 
 // ---- NPC callbacks ---------------------------------------------------------
@@ -367,6 +541,20 @@ public OnNPCSpawn(npcid)
     // Spawn resets the skin to the default class skin, so set it after spawn.
     NPC_SetSkin(npcid, gNpcSkin[idx]);
     SetPlayerColor(npcid, 0xFF6347FF);
+    if (idx == TEST_CAR_NPC)
+    {
+        gNpcStarted[idx] = 1;
+        gNpcWaypoint[idx] = 1;
+        if (gCars[0] != INVALID_VEHICLE_ID)
+        {
+            NPC_PutInVehicle(npcid, gCars[0], 0);
+            NPC_Move(npcid, gNpcWaypoints[idx][1][0], gNpcWaypoints[idx][1][1], gNpcWaypoints[idx][1][2],
+                NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+            printf(LOG_TAG "car NPC %d put in vehicle %d and told to drive", npcid, gCars[0]);
+        }
+        printf(LOG_TAG "OnNPCSpawn: npc=%d idx=%d skin=%d (car NPC)", npcid, idx, NPC_GetSkin(npcid));
+        return 1;
+    }
     SetTimerEx("NpcStart", 500, false, "i", npcid);
     printf(LOG_TAG "OnNPCSpawn: npc=%d idx=%d skin=%d", npcid, idx, NPC_GetSkin(npcid));
     return 1;

@@ -61,8 +61,8 @@ extern void PortMissionSkip(void);
 extern void PortMissionDismissPrompt(void);
 
 /* SA-MP client bridge (port/linux/platform/samp/samp_bridge.cpp). */
+#include "samp_bridge.h"
 extern void PortSampInit(const char *userDir);
-extern void PortSampConnect(const char *host, int port, const char *nickname);
 extern void PortSampDisconnect(void);
 extern int PortSampSendChat(const char *message);
 extern void PortSampGetStatus(char *out, int outSize);
@@ -112,16 +112,21 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeMissionDismiss
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampConnect(JNIEnv *env, jclass clazz, jstring host,
-                                                                            jint port, jstring nickname)
+                                                                            jint port, jstring nickname,
+                                                                            jstring password)
 {
     (void)clazz;
     const char *hostChars = host ? (*env)->GetStringUTFChars(env, host, NULL) : NULL;
     const char *nickChars = nickname ? (*env)->GetStringUTFChars(env, nickname, NULL) : NULL;
-    PortSampConnect(hostChars ? hostChars : "", (int)port, nickChars ? nickChars : "");
+    const char *passChars = password ? (*env)->GetStringUTFChars(env, password, NULL) : NULL;
+    PortSampConnectEx(hostChars ? hostChars : "", (int)port, nickChars ? nickChars : "",
+                      passChars ? passChars : "");
     if (hostChars)
         (*env)->ReleaseStringUTFChars(env, host, hostChars);
     if (nickChars)
         (*env)->ReleaseStringUTFChars(env, nickname, nickChars);
+    if (passChars)
+        (*env)->ReleaseStringUTFChars(env, password, passChars);
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampDisconnect(JNIEnv *env, jclass clazz)
@@ -219,6 +224,109 @@ JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampReques
     (void)env;
     (void)clazz;
     return PortSampRequestSpawn() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampSendDialogResponse(
+    JNIEnv *env, jclass clazz, jint dialogId, jint response, jint listItem, jstring text)
+{
+    (void)clazz;
+    const char *chars = text ? (*env)->GetStringUTFChars(env, text, NULL) : NULL;
+    int ok = PortSampSendDialogResponse((int)dialogId, (int)response, (int)listItem, chars ? chars : "");
+    if (chars)
+        (*env)->ReleaseStringUTFChars(env, text, chars);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampRequestScores(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortSampRequestScores() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetDialog(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    SampDialogInfo d;
+    PortSampGetDialog(&d);
+    if (!d.active)
+        return NULL;
+    char buffer[5000];
+    snprintf(buffer, sizeof(buffer), "%u\x1f%d\x1f%d\x1f%s\x1f%s\x1f%s\x1f%s", d.serial, d.id, d.style, d.title,
+             d.button1, d.button2, d.body);
+    return (*env)->NewStringUTF(env, buffer);
+}
+
+JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetGameText(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    SampGameTextInfo t;
+    PortSampGetGameText(&t);
+    if (!t.active || t.text[0] == 0)
+        return NULL;
+    char buffer[700];
+    snprintf(buffer, sizeof(buffer), "%u\x1f%d\x1f%d\x1f%s", t.serial, t.style, t.durationMs, t.text);
+    return (*env)->NewStringUTF(env, buffer);
+}
+
+JNIEXPORT jobjectArray JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetTextDraws(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    static SampTextDrawInfo draws[SAMP_BRIDGE_MAX_TEXT_DRAWS];
+    int count = PortSampGetTextDraws(draws, SAMP_BRIDGE_MAX_TEXT_DRAWS);
+    jclass strClass = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray array = (*env)->NewObjectArray(env, count, strClass, NULL);
+    for (int i = 0; i < count; ++i)
+    {
+        char buffer[800];
+        snprintf(buffer, sizeof(buffer), "%u\x1f%d\x1f%.5f\x1f%.5f\x1f%.5f\x1f%.5f\x1f%u\x1f%d\x1f%s", draws[i].serial,
+                 draws[i].id, draws[i].posX, draws[i].posY, draws[i].letterSizeX, draws[i].letterSizeY,
+                 draws[i].letterColour, draws[i].style, draws[i].text);
+        jstring s = (*env)->NewStringUTF(env, buffer);
+        (*env)->SetObjectArrayElement(env, array, i, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    return array;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetScreenLabels(JNIEnv *env,
+                                                                                             jclass clazz)
+{
+    (void)clazz;
+    static SampScreenLabel labels[SAMP_BRIDGE_MAX_TEXT_LABELS];
+    int count = PortSampGetScreenLabels(labels, SAMP_BRIDGE_MAX_TEXT_LABELS);
+    jclass strClass = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray array = (*env)->NewObjectArray(env, count, strClass, NULL);
+    for (int i = 0; i < count; ++i)
+    {
+        if (!labels[i].active)
+            continue;
+        char buffer[700];
+        snprintf(buffer, sizeof(buffer), "%.2f\x1f%.2f\x1f%u\x1f%s", labels[i].screenX, labels[i].screenY,
+                 labels[i].colour, labels[i].text);
+        jstring s = (*env)->NewStringUTF(env, buffer);
+        (*env)->SetObjectArrayElement(env, array, i, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    return array;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetScores(JNIEnv *env, jclass clazz)
+{
+    (void)clazz;
+    static SampScoreInfo scores[SAMP_BRIDGE_MAX_SCORES];
+    int count = PortSampGetScores(scores, SAMP_BRIDGE_MAX_SCORES);
+    jclass strClass = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray array = (*env)->NewObjectArray(env, count, strClass, NULL);
+    for (int i = 0; i < count; ++i)
+    {
+        char buffer[128];
+        snprintf(buffer, sizeof(buffer), "%d\x1f%d\x1f%d", scores[i].id, scores[i].score, scores[i].ping);
+        jstring s = (*env)->NewStringUTF(env, buffer);
+        (*env)->SetObjectArrayElement(env, array, i, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    return array;
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadAxis(JNIEnv *env, jclass clazz, jint axis,

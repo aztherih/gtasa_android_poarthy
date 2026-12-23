@@ -7,6 +7,14 @@ on:
         description: 'Minutes to keep the server running (1-360)'
         required: false
         default: '60'
+      gamemode:
+        description: 'Gamemode to run (samp_test, samp_ui, samp_login, samp_npc_car)'
+        required: false
+        default: 'samp_test'
+      server_password:
+        description: 'Optional server password (empty = no password)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -62,6 +70,19 @@ jobs:
           echo "TS_IP=$TS_IP" > "$RUNNER_TEMP/ts_ip.txt"
           cd deps/omp/Server
           cp "$GITHUB_WORKSPACE/port/linux/platform/samp/test-server/config.json" config.json
+          GM="${{ inputs.gamemode }}"
+          PW="${{ inputs.server_password }}"
+          export GM PW
+          python3 - <<'PY'
+import json, os
+path = 'config.json'
+with open(path) as f:
+    cfg = json.load(f)
+cfg['pawn']['main_scripts'] = [os.environ.get('GM', 'samp_test') + ' 1']
+cfg['password'] = os.environ.get('PW', '')
+with open(path, 'w') as f:
+    json.dump(cfg, f, indent=2)
+PY
           ./omp-server > "$GITHUB_WORKSPACE/server.out" 2>&1 &
           echo $! > "$GITHUB_WORKSPACE/server.pid"
           for i in $(seq 1 60); do
@@ -70,10 +91,15 @@ jobs:
           done
           cat "$GITHUB_WORKSPACE/server.out"
           grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"
-          grep -q "\[SAMPTEST\] OnGameModeInit: done" "$GITHUB_WORKSPACE/server.out"
+          grep -q "OnGameModeInit: done" "$GITHUB_WORKSPACE/server.out"
 
       - name: Probe the server over the tailnet interface
-        run: ./build/samp/samp_test_client "$TS_IP" 7777 TailscaleProbe
+        run: |
+          if [ -n "${{ inputs.server_password }}" ]; then
+            echo "Server has a password; skipping the anonymous probe."
+          else
+            ./build/samp/samp_test_client "$TS_IP" 7777 TailscaleProbe
+          fi
 
       - name: Publish connection details
         run: |
@@ -81,8 +107,8 @@ jobs:
             echo "address=${TS_IP}:7777"
             echo "port=7777"
             echo "server_name=GTASA port SA-MP test server"
-            echo "password=none"
-            echo "gamemode=samp_test (2 cars: Infernus and Elegy, 6 walking NPCs)"
+            if [ -n "${{ inputs.server_password }}" ]; then echo "password=required"; else echo "password=none"; fi
+            echo "gamemode=${{ inputs.gamemode }} (samp_test=integrated demo, samp_ui=dialogs and world features, samp_login=password dialog menu, samp_npc_car=NPC car and server hit test)"
             echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "runtime_minutes=${{ inputs.duration_minutes }}"
             echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

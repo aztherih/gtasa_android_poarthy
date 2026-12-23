@@ -197,18 +197,70 @@ void SampClient::ResetWorldState()
     weatherSerial_ = 0;
     interiorSerial_ = 0;
     spawnSerial_ = 0;
+    controllable_ = true;
+    gravity_ = 0.008f;
+    velocitySerial_ = 0;
+    velocity_[0] = velocity_[1] = velocity_[2] = 0.0f;
+    memset(&animation_, 0, sizeof(animation_));
+    team_ = 0;
+    healthSerial_ = 0;
+    armourSerial_ = 0;
+    controllableSerial_ = 0;
+    gravitySerial_ = 0;
+    weaponSerial_ = 0;
     remotePlayerEpoch_ = 0;
     remoteVehicleEpoch_ = 0;
     remoteActorEpoch_ = 0;
+    textLabelEpoch_ = 0;
+    textDrawEpoch_ = 0;
+    mapIconEpoch_ = 0;
+    objectEpoch_ = 0;
+    pickupEpoch_ = 0;
+    scoreSerial_ = 0;
+    scoreCount_ = 0;
+    armedWeapon_ = 0;
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
     {
         remotePlayers_[i].active = false;
         remotePlayers_[i].serial = 0;
+        remotePlayers_[i].health = 100.0f;
+        remotePlayers_[i].armour = 0.0f;
+        remotePlayers_[i].weapon = 0;
+        remotePlayers_[i].animId = 0;
+        remotePlayers_[i].animFlags = 0;
+        remotePlayers_[i].vehicleId = -1;
+        memset(remotePlayers_[i].attached, 0, sizeof(remotePlayers_[i].attached));
     }
     for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
+    {
         remoteVehicles_[i].active = false;
+        remoteVehicles_[i].serial = 0;
+        remoteVehicles_[i].engine = 1;
+        remoteVehicles_[i].lights = 0;
+        remoteVehicles_[i].alarm = 0;
+        remoteVehicles_[i].doors = 0;
+        remoteVehicles_[i].bonnet = 0;
+        remoteVehicles_[i].boot = 0;
+        remoteVehicles_[i].objective = 0;
+        remoteVehicles_[i].siren = 0;
+    }
     for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
         remoteActors_[i].active = false;
+    memset(&dialog_, 0, sizeof(dialog_));
+    memset(&gameText_, 0, sizeof(gameText_));
+    memset(textLabels_, 0, sizeof(textLabels_));
+    for (int i = 0; i < SAMP_MAX_TEXT_LABELS; ++i)
+        textLabels_[i].id = i;
+    memset(textDraws_, 0, sizeof(textDraws_));
+    for (int i = 0; i < SAMP_MAX_TEXT_DRAWS; ++i)
+        textDraws_[i].id = i;
+    memset(&checkpoint_, 0, sizeof(checkpoint_));
+    memset(mapIcons_, 0, sizeof(mapIcons_));
+    memset(objects_, 0, sizeof(objects_));
+    memset(pickups_, 0, sizeof(pickups_));
+    memset(localAttached_, 0, sizeof(localAttached_));
+    memset(weapons_, 0, sizeof(weapons_));
+    memset(scores_, 0, sizeof(scores_));
 }
 
 void SampClient::Log(const char* format, ...)
@@ -234,11 +286,11 @@ unsigned int SampClient::Now() const
     return (unsigned int)GetTime();
 }
 
-bool SampClient::Connect(const char* host, unsigned short port, const char* nickname)
+bool SampClient::Connect(const char* host, unsigned short port, const char* nickname, const char* password)
 {
     Disconnect();
-    Log("connect: host=%s port=%u nickname='%s'", host ? host : "(null)", (unsigned)port,
-        nickname ? nickname : "(null)");
+    Log("connect: host=%s port=%u nickname='%s' password=%s", host ? host : "(null)", (unsigned)port,
+        nickname ? nickname : "(null)", (password != NULL && *password != 0) ? "set" : "none");
 
     if (host == NULL || *host == 0 || nickname == NULL || *nickname == 0)
     {
@@ -304,6 +356,52 @@ bool SampClient::Connect(const char* host, unsigned short port, const char* nick
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetActorPos, &SampClient::OnRpcActorPos, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)178, &SampClient::OnRpcActorHealth, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)72, &SampClient::OnRpcSetPlayerColor, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ShowDialog, &SampClient::OnRpcShowDialog, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ShowTextLabel, &SampClient::OnRpcShowTextLabel, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_HideTextLabel, &SampClient::OnRpcHideTextLabel, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetCheckpoint, &SampClient::OnRpcSetCheckpoint, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_DisableCheckpoint, &SampClient::OnRpcDisableCheckpoint, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetRaceCheckpoint, &SampClient::OnRpcSetRaceCheckpoint, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_DisableRaceCheckpoint, &SampClient::OnRpcDisableRaceCheckpoint,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerMapIcon, &SampClient::OnRpcSetMapIcon, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_RemovePlayerMapIcon, &SampClient::OnRpcRemoveMapIcon, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_GivePlayerWeapon, &SampClient::OnRpcGiveWeapon, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ResetPlayerWeapons, &SampClient::OnRpcResetWeapons, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerArmedWeapon, &SampClient::OnRpcSetArmedWeapon, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ApplyPlayerAnimation, &SampClient::OnRpcApplyAnimation, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ClearPlayerTasks, &SampClient::OnRpcClearTasks, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_TogglePlayerControllable, &SampClient::OnRpcToggleControllable,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_CreatePickup, &SampClient::OnRpcCreatePickup, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_DestroyPickup, &SampClient::OnRpcDestroyPickup, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_CreateObject, &SampClient::OnRpcCreateObject, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_DestroyObject, &SampClient::OnRpcDestroyObject, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_MoveObject, &SampClient::OnRpcMoveObject, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_StopObject, &SampClient::OnRpcStopObject, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetObjectPos, &SampClient::OnRpcSetObjectPos, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetObjectRot, &SampClient::OnRpcSetObjectRot, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerAttachedObject, &SampClient::OnRpcSetAttachedObject,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ShowTextDraw, &SampClient::OnRpcShowTextDraw, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_HideTextDraw, &SampClient::OnRpcHideTextDraw, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetTextDrawString, &SampClient::OnRpcSetTextDrawString, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetVehicleHealth, &SampClient::OnRpcSetVehicleHealth, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetVehicleParams, &SampClient::OnRpcSetVehicleParams, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetVehiclePos, &SampClient::OnRpcSetVehiclePos, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetVehicleZAngle, &SampClient::OnRpcSetVehicleZAngle, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetVehicleColours, &SampClient::OnRpcSetVehicleColours, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_EnterVehicle, &SampClient::OnRpcEnterVehicle, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ExitVehicle, &SampClient::OnRpcExitVehicle, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerTeam, &SampClient::OnRpcSetPlayerTeam, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerGravity, &SampClient::OnRpcSetPlayerGravity, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerVelocity, &SampClient::OnRpcSetPlayerVelocity, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerChatBubble, &SampClient::OnRpcSetPlayerChatBubble,
+                                        this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_UpdateScoresPingsIPs, &SampClient::OnRpcScoresPings, this);
+
+    if (password != NULL && *password != 0)
+        rak_->SetPassword(password);
 
     ResetWorldState();
     state_ = SAMP_STATE_CONNECTING;
@@ -397,6 +495,13 @@ void SampClient::Process()
             BitStream bs(packet->data, packet->length, false);
             bs.IgnoreBits(8);
             HandleFootSyncPacket(bs);
+            break;
+        }
+        case SAMP_PACKET_VehicleSync:
+        {
+            BitStream bs(packet->data, packet->length, false);
+            bs.IgnoreBits(8);
+            HandleVehicleSyncPacket(bs);
             break;
         }
         default:
@@ -550,7 +655,7 @@ bool SampClient::RequestSpawn()
 }
 
 bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
-                                const float velocity[3], unsigned short keys)
+                                const float velocity[3], unsigned short keys, unsigned char weapon)
 {
     if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
         return false;
@@ -572,7 +677,7 @@ bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char
     bs.Write(sinf(half));
     bs.Write(health);
     bs.Write(armour);
-    bs.Write((uint8_t)0);  // weapon / additional key
+    bs.Write(weapon);  // weapon / additional key
     bs.Write((uint8_t)0);  // special action
     bs.Write(velocity[0]);
     bs.Write(velocity[1]);
@@ -974,9 +1079,13 @@ void SampClient::HandleRequestSpawn(RPCParameters* params)
     localInterior_ = 0;
     skinSerial_++;
     teleportSerial_++;
+    healthSerial_++;
+    armourSerial_++;
     cameraMode_ = 2;
     cameraSerial_++;
     spawnSerial_++;
+    controllable_ = true;
+    controllableSerial_++;
 }
 
 void SampClient::HandleSetPlayerPos(RPCParameters* params)
@@ -1010,8 +1119,7 @@ void SampClient::HandleSetPlayerHealth(RPCParameters* params)
     if (!bs.Read(health))
         return;
     localHealth_ = health;
-    if (spawned_)
-        teleportSerial_++;
+    healthSerial_++;
     Log("RPC_SetPlayerHealth: %.1f", health);
 }
 
@@ -1022,8 +1130,8 @@ void SampClient::HandleSetPlayerArmour(RPCParameters* params)
     if (!bs.Read(armour))
         return;
     localArmour_ = armour;
-    if (spawned_)
-        teleportSerial_++;
+    armourSerial_++;
+    Log("RPC_SetPlayerArmour: %.1f", armour);
 }
 
 void SampClient::HandleSetPlayerSkin(RPCParameters* params)
@@ -1133,8 +1241,12 @@ void SampClient::HandleGameText(RPCParameters* params)
     text[0] = 0;
     if (!bs.Read(style) || !bs.Read(time) || !ReadDynStr32(bs, text, sizeof(text)))
         return;
+    gameText_.active = true;
+    snprintf(gameText_.text, sizeof(gameText_.text), "%s", text);
+    gameText_.style = (int)style;
+    gameText_.durationMs = (int)time;
+    gameText_.serial++;
     Log("RPC_DisplayGameText (73): style=%u time=%u text='%s'", (unsigned)style, (unsigned)time, text);
-    PushChat(-1, text);
 }
 
 void SampClient::HandlePutPlayerInVehicle(RPCParameters* params)
@@ -1372,6 +1484,12 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     uint8_t healthArmour = 0, weapon = 0, special = 0;
     if (!bs.Read(healthArmour) || !bs.Read(weapon) || !bs.Read(special))
         return;
+    float remoteHealth = (float)((healthArmour >> 4) & 0x0F) * 7.0f;
+    float remoteArmour = (float)(healthArmour & 0x0F) * 7.0f;
+    if (remoteHealth > 100.0f)
+        remoteHealth = 100.0f;
+    if (remoteArmour > 100.0f)
+        remoteArmour = 100.0f;
     float vel[3] = {0.0f, 0.0f, 0.0f};
     float magnitude = 0.0f;
     if (bs.Read(magnitude) && magnitude > 0.00001f)
@@ -1409,6 +1527,7 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
         p.id = id;
         p.skin = 0;
         p.colour = 0xFFFFFFFFu;
+        p.vehicleId = -1;
     }
     p.pos[0] = pos[0];
     p.pos[1] = pos[1];
@@ -1416,6 +1535,11 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     p.vel[0] = vel[0];
     p.vel[1] = vel[1];
     p.vel[2] = vel[2];
+    p.health = remoteHealth;
+    p.armour = remoteArmour;
+    p.weapon = weapon;
+    if (p.vehicleId >= 0)
+        p.vehicleId = -1;
     p.serial++;
     const float heading =
         -(float)(atan2(qx * qy + qz * qw, 0.5f - qx * qx - qz * qz) * 57.29577951308232);

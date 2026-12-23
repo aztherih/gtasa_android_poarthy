@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -30,6 +31,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
+
+import java.util.Locale;
 
 /**
  * SDL's activity with the on-screen gamepad on top. The launcher (GateActivity)
@@ -61,6 +64,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private EditText sampHostView;
     private EditText sampPortView;
     private EditText sampNickView;
+    private EditText sampPasswordView;
     private EditText sampMessageView;
     private boolean sampPolling;
     private AlertDialog sampLogDialog;
@@ -74,6 +78,15 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private int sampClassBarSelected = -2;
     private AlertDialog sampChatDialog;
     private boolean sampAutoConnected;
+    private SampOverlayView sampOverlay;
+    private TextView sampGameTextOverlay;
+    private long sampGameTextSerial = -1;
+    private long sampGameTextHideToken = 0;
+    private AlertDialog sampServerDialog;
+    private long sampServerDialogSerial = -1;
+    private boolean sampServerDialogAnswered;
+    private AlertDialog sampScoreDialog;
+    private TextView sampScoreView;
     private final StringBuilder sampLogHistory = new StringBuilder();
     private final Runnable sampLogPoll = new Runnable() {
         @Override
@@ -95,6 +108,18 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     };
     private final StringBuilder sampHistory = new StringBuilder();
     private final Handler sampHandler = new Handler(Looper.getMainLooper());
+    private final Runnable sampOverlayTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!sampPolling)
+                return;
+            if (sampOverlay != null)
+                sampOverlay.setData(nativeSampGetScreenLabels(), nativeSampGetTextDraws());
+            pollSampGameText();
+            pollSampDialog();
+            sampHandler.postDelayed(this, 50);
+        }
+    };
     private final Runnable sampPoll = new Runnable() {
         @Override
         public void run() {
@@ -293,16 +318,65 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             barParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
             barParams.bottomMargin = (int) (14 * density);
             mLayout.addView(sampClassBar, barParams);
+
+            sampOverlay = new SampOverlayView(this);
+            mLayout.addView(sampOverlay, 0, new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            sampGameTextOverlay = new TextView(this);
+            sampGameTextOverlay.setTextSize(20);
+            sampGameTextOverlay.setTextColor(0xFFF3D27A);
+            sampGameTextOverlay.setTypeface(Typeface.DEFAULT_BOLD);
+            sampGameTextOverlay.setShadowLayer(3f, 1f, 1f, Color.BLACK);
+            sampGameTextOverlay.setGravity(Gravity.CENTER);
+            sampGameTextOverlay.setPadding((int) (12 * density), (int) (8 * density),
+                    (int) (12 * density), (int) (8 * density));
+            GradientDrawable gameTextBackground = new GradientDrawable();
+            gameTextBackground.setColor(0x99101418);
+            gameTextBackground.setCornerRadius(8 * density);
+            gameTextBackground.setStroke((int) Math.max(1, density), 0x66F3D27A);
+            sampGameTextOverlay.setBackground(gameTextBackground);
+            sampGameTextOverlay.setVisibility(View.GONE);
+            RelativeLayout.LayoutParams gameTextParams = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            gameTextParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            gameTextParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            gameTextParams.topMargin = (int) (64 * density);
+            gameTextParams.leftMargin = (int) (16 * density);
+            gameTextParams.rightMargin = (int) (16 * density);
+            mLayout.addView(sampGameTextOverlay, gameTextParams);
+
+            Button scoresButton = new Button(this);
+            scoresButton.setText("Scores");
+            scoresButton.setTextSize(12);
+            scoresButton.setAllCaps(false);
+            scoresButton.setTextColor(0xFFF3D27A);
+            scoresButton.setBackgroundColor(0x99101418);
+            scoresButton.setMinHeight((int) (44 * density));
+            scoresButton.setPadding((int) (10 * density), (int) (6 * density),
+                    (int) (10 * density), (int) (6 * density));
+            RelativeLayout.LayoutParams scoresParams = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            scoresParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            scoresParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+            scoresParams.leftMargin = (int) (8 * density);
+            scoresParams.topMargin = (int) (38 * density);
+            scoresButton.setOnClickListener(v -> showSampScoreboard(true));
+            mLayout.addView(scoresButton, scoresParams);
         }
 
         // connect to the server chosen in the launcher
         if (!sampAutoConnected && getIntent() != null) {
             final String host = getIntent().getStringExtra("samp_host");
             final String nick = getIntent().getStringExtra("samp_nick");
+            String intentPassword = getIntent().getStringExtra("samp_password");
+            if (intentPassword == null)
+                intentPassword = prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, "");
+            final String password = intentPassword;
             final int port = getIntent().getIntExtra("samp_port", 7777);
             if (host != null && nick != null && !host.isEmpty() && !nick.isEmpty()) {
                 sampAutoConnected = true;
-                sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick), 2000);
+                sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick, password), 2000);
             }
         }
         startSampPolling();
@@ -441,6 +515,13 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         sampNickView.setText(prefs.getString(LauncherSettings.KEY_SAMP_NICK, "Player"));
         box.addView(sampNickView);
 
+        sampPasswordView = new EditText(this);
+        sampPasswordView.setHint("Server password (optional)");
+        sampPasswordView.setSingleLine(true);
+        sampPasswordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        sampPasswordView.setText(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""));
+        box.addView(sampPasswordView);
+
         sampStatusView = new TextView(this);
         sampStatusView.setTextSize(12);
         sampStatusView.setText(nativeSampGetStatus());
@@ -454,6 +535,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         connectButton.setOnClickListener(v -> {
             String host = sampHostView.getText().toString().trim();
             String nick = sampNickView.getText().toString().trim();
+            String password = sampPasswordView != null ? sampPasswordView.getText().toString() : "";
             int port = 7777;
             try {
                 port = Integer.parseInt(sampPortView.getText().toString().trim());
@@ -467,8 +549,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     .putString(LauncherSettings.KEY_SAMP_HOST, host)
                     .putInt(LauncherSettings.KEY_SAMP_PORT, port)
                     .putString(LauncherSettings.KEY_SAMP_NICK, nick)
+                    .putString(LauncherSettings.KEY_SAMP_PASSWORD, password)
                     .apply();
-            nativeSampConnect(host, port, nick);
+            nativeSampConnect(host, port, nick, password);
             sampStatusView.setText(nativeSampGetStatus());
         });
         Button disconnectButton = new Button(this);
@@ -538,11 +621,288 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             return;
         sampPolling = true;
         sampHandler.post(sampPoll);
+        sampHandler.post(sampOverlayTick);
     }
 
     private void stopSampPolling() {
         sampPolling = false;
         sampHandler.removeCallbacks(sampPoll);
+        sampHandler.removeCallbacks(sampOverlayTick);
+    }
+
+    private void pollSampGameText() {
+        String raw = nativeSampGetGameText();
+        if (raw == null)
+            return;
+        String[] p = raw.split("\u001f", 4);
+        if (p.length < 4)
+            return;
+        long serial;
+        int style;
+        int duration;
+        try {
+            serial = Long.parseLong(p[0]);
+            style = Integer.parseInt(p[1]);
+            duration = Integer.parseInt(p[2]);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (serial == sampGameTextSerial)
+            return;
+        sampGameTextSerial = serial;
+        if (sampGameTextOverlay != null) {
+            sampGameTextOverlay.setText(p[3]);
+            boolean big = style == 3 || style == 4 || style == 5 || style == 6;
+            sampGameTextOverlay.setTextSize(big ? 24f : 19f);
+            sampGameTextOverlay.setVisibility(View.VISIBLE);
+        }
+        final long token = ++sampGameTextHideToken;
+        sampHandler.postDelayed(() -> {
+            if (token == sampGameTextHideToken && sampGameTextOverlay != null)
+                sampGameTextOverlay.setVisibility(View.GONE);
+        }, Math.max(500, duration));
+    }
+
+    private void pollSampDialog() {
+        String raw = nativeSampGetDialog();
+        if (raw == null) {
+            if (sampServerDialog != null) {
+                sampServerDialogAnswered = true;
+                sampServerDialog.dismiss();
+                sampServerDialog = null;
+            }
+            sampServerDialogSerial = -1;
+            return;
+        }
+        String[] p = raw.split("\u001f", 7);
+        if (p.length < 7)
+            return;
+        long serial;
+        int id;
+        int style;
+        try {
+            serial = Long.parseLong(p[0]);
+            id = Integer.parseInt(p[1]);
+            style = Integer.parseInt(p[2]);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (serial == sampServerDialogSerial && sampServerDialog != null)
+            return;
+        showServerDialog(serial, id, style, p[3], p[4], p[5], p[6]);
+    }
+
+    private Button makeDialogButton(String text, View.OnClickListener listener) {
+        float density = getResources().getDisplayMetrics().density;
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextColor(0xFFF3D27A);
+        button.setTextSize(13);
+        button.setMinHeight((int) (44 * density));
+        button.setPadding((int) (12 * density), (int) (4 * density), (int) (12 * density), (int) (4 * density));
+        button.setBackgroundColor(0x33F3D27A);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void showServerDialog(long serial, int dialogId, int style, String title, String button1,
+                                   String button2, String body) {
+        if (sampServerDialog != null) {
+            sampServerDialogAnswered = true;
+            sampServerDialog.dismiss();
+            sampServerDialog = null;
+        }
+        sampServerDialogSerial = serial;
+        sampServerDialogAnswered = false;
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (14 * density);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xFF101418);
+        background.setCornerRadius(8 * density);
+        background.setStroke((int) Math.max(1, density), 0x66F3D27A);
+        box.setBackground(background);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(0xFFF3D27A);
+        titleView.setTextSize(17);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setPadding(0, 0, 0, (int) (8 * density));
+        box.addView(titleView);
+
+        final EditText input;
+        if (style == 1 || style == 3) {
+            input = new EditText(this);
+            input.setHint(style == 3 ? "Password" : "Text");
+            input.setSingleLine(true);
+            input.setTextColor(Color.WHITE);
+            input.setHintTextColor(0xFF7C8A94);
+            if (style == 3)
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            box.addView(input);
+        } else {
+            input = null;
+        }
+
+        if (style == 2 || style == 4 || style == 5) {
+            LinearLayout rows = new LinearLayout(this);
+            rows.setOrientation(LinearLayout.VERTICAL);
+            String[] items = body.split("\n", -1);
+            for (int i = 0; i < items.length; i++) {
+                final int index = i;
+                String label = items[i].replace('\t', ' ').trim();
+                if (label.isEmpty())
+                    label = " ";
+                TextView row = new TextView(this);
+                row.setText(label);
+                row.setTextColor(Color.WHITE);
+                row.setTextSize(14);
+                row.setMinHeight((int) (44 * density));
+                row.setPadding((int) (8 * density), (int) (8 * density), (int) (8 * density), (int) (8 * density));
+                row.setBackgroundColor(0x19FFFFFF);
+                row.setOnClickListener(v -> {
+                    sampServerDialogAnswered = true;
+                    nativeSampSendDialogResponse(dialogId, 1, index, "");
+                    if (sampServerDialog != null)
+                        sampServerDialog.dismiss();
+                });
+                rows.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(rows);
+            box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (240 * density)));
+        } else {
+            TextView bodyView = new TextView(this);
+            bodyView.setText(body);
+            bodyView.setTextColor(Color.WHITE);
+            bodyView.setTextSize(14);
+            bodyView.setPadding((int) (2 * density), 0, (int) (2 * density), (int) (8 * density));
+            if (body.length() > 240 || body.split("\n").length > 8) {
+                ScrollView scroll = new ScrollView(this);
+                scroll.addView(bodyView);
+                box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        (int) (220 * density)));
+            } else {
+                box.addView(bodyView);
+            }
+        }
+
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        buttonRow.setGravity(Gravity.END);
+        final String first = button1 == null || button1.isEmpty() ? "OK" : button1;
+        final String second = button2 == null || button2.isEmpty() ? "" : button2;
+        if (!second.isEmpty()) {
+            Button cancel = makeDialogButton(second, v -> {
+                sampServerDialogAnswered = true;
+                nativeSampSendDialogResponse(dialogId, 0, 0,
+                        input != null ? input.getText().toString() : "");
+                if (sampServerDialog != null)
+                    sampServerDialog.dismiss();
+            });
+            buttonRow.addView(cancel, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        Button ok = makeDialogButton(first, v -> {
+            sampServerDialogAnswered = true;
+            nativeSampSendDialogResponse(dialogId, 1, 0,
+                    input != null ? input.getText().toString() : "");
+            if (sampServerDialog != null)
+                sampServerDialog.dismiss();
+        });
+        buttonRow.addView(ok, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(buttonRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sampServerDialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(false)
+                .create();
+        sampServerDialog.setOnShowListener(dialog -> {
+            if (sampServerDialog != null && sampServerDialog.getWindow() != null)
+                sampServerDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        });
+        sampServerDialog.setOnDismissListener(dialog -> {
+            if (!sampServerDialogAnswered)
+                nativeSampSendDialogResponse(dialogId, 0, 0, "");
+            sampServerDialog = null;
+        });
+        sampServerDialog.show();
+    }
+
+    private void refreshScoreView(TextView view) {
+        if (view == null)
+            return;
+        String[] rows = nativeSampGetScores();
+        StringBuilder out = new StringBuilder();
+        out.append("ID     Score     Ping\n");
+        if (rows == null || rows.length == 0) {
+            out.append("No score data yet.\nWait for the server, then press Refresh.");
+        } else {
+            for (String row : rows) {
+                if (row == null)
+                    continue;
+                String[] p = row.split("\u001f", 3);
+                if (p.length < 3)
+                    continue;
+                try {
+                    out.append(String.format(Locale.US, "%3d %8d %7d ms\n", Integer.parseInt(p[0]),
+                            Integer.parseInt(p[1]), Integer.parseInt(p[2])));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        view.setText(out.toString());
+    }
+
+    private void showSampScoreboard(boolean request) {
+        if (request)
+            nativeSampRequestScores();
+        if (sampScoreDialog != null && sampScoreDialog.isShowing()) {
+            refreshScoreView(sampScoreView);
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (12 * density), (int) (8 * density), (int) (12 * density), (int) (8 * density));
+        sampScoreView = new TextView(this);
+        sampScoreView.setTextSize(13);
+        sampScoreView.setTypeface(Typeface.MONOSPACE);
+        sampScoreView.setTextColor(Color.WHITE);
+        refreshScoreView(sampScoreView);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(sampScoreView);
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                (int) (260 * density)));
+        Button refresh = makeDialogButton("Refresh", v -> {
+            nativeSampRequestScores();
+            sampHandler.postDelayed(() -> refreshScoreView(sampScoreView), 500);
+        });
+        box.addView(refresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        sampScoreDialog = new AlertDialog.Builder(this)
+                .setTitle("Players")
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .create();
+        sampScoreDialog.setOnDismissListener(d -> {
+            sampScoreDialog = null;
+            sampScoreView = null;
+        });
+        sampScoreDialog.show();
+        sampHandler.postDelayed(() -> {
+            if (sampScoreDialog != null && sampScoreView != null)
+                refreshScoreView(sampScoreView);
+        }, 600);
     }
 
     private void showSampLogDialog() {
@@ -834,7 +1194,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     private static native void nativeMissionDismiss();
 
-    private static native void nativeSampConnect(String host, int port, String nickname);
+    private static native void nativeSampConnect(String host, int port, String nickname, String password);
 
     private static native void nativeSampDisconnect();
 
@@ -859,6 +1219,20 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static native boolean nativeSampRequestClass(int classId);
 
     private static native boolean nativeSampRequestSpawn();
+
+    private static native boolean nativeSampSendDialogResponse(int dialogId, int response, int listItem, String text);
+
+    private static native boolean nativeSampRequestScores();
+
+    private static native String nativeSampGetDialog();
+
+    private static native String nativeSampGetGameText();
+
+    private static native String[] nativeSampGetTextDraws();
+
+    private static native String[] nativeSampGetScreenLabels();
+
+    private static native String[] nativeSampGetScores();
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {

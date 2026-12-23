@@ -2,6 +2,7 @@
 #ifndef SAMP_CLIENT_H
 #define SAMP_CLIENT_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "samp_protocol.h"
 
@@ -39,6 +40,32 @@ struct SampSpawnInfo
     int ammo[3];
 };
 
+struct SampAnimation
+{
+    bool active;
+    char lib[64];
+    char name[64];
+    float delta;
+    int loop;
+    int lockX;
+    int lockY;
+    int freeze;
+    int time;
+    unsigned int serial;
+};
+
+struct SampAttachedObject
+{
+    bool active;
+    int model;
+    int bone;
+    float offset[3];
+    float rotation[3];
+    float scale[3];
+    unsigned int colour1;
+    unsigned int colour2;
+};
+
 struct SampRemotePlayer
 {
     bool active;
@@ -49,6 +76,13 @@ struct SampRemotePlayer
     float angle;
     unsigned int colour;
     unsigned int serial;
+    float health;
+    float armour;
+    int weapon;
+    int animId;
+    int animFlags;
+    int vehicleId;
+    SampAttachedObject attached[SAMP_MAX_ATTACHED];
 };
 
 struct SampRemoteVehicle
@@ -62,6 +96,15 @@ struct SampRemoteVehicle
     unsigned char colour2;
     float health;
     unsigned char interior;
+    unsigned char engine;
+    unsigned char lights;
+    unsigned char alarm;
+    unsigned char doors;
+    unsigned char bonnet;
+    unsigned char boot;
+    unsigned char objective;
+    unsigned char siren;
+    unsigned int serial;
 };
 
 struct SampRemoteActor
@@ -75,6 +118,125 @@ struct SampRemoteActor
     int invulnerable;
 };
 
+struct SampDialog
+{
+    bool active;
+    int id;
+    int style;
+    char title[256];
+    char button1[64];
+    char button2[64];
+    char body[4096];
+    unsigned int serial;
+};
+
+struct SampGameText
+{
+    bool active;
+    char text[512];
+    int style;
+    int durationMs;
+    unsigned int serial;
+};
+
+struct SampTextLabel
+{
+    bool active;
+    int id;
+    unsigned int colour;
+    float pos[3];
+    float drawDistance;
+    int los;
+    int playerAttach;
+    int vehicleAttach;
+    char text[512];
+    unsigned int serial;
+};
+
+struct SampCheckpoint
+{
+    bool active;
+    int type;  // 0 normal, 1/2 race checkpoint
+    float pos[3];
+    float nextPos[3];
+    float size;
+    unsigned int serial;
+};
+
+struct SampMapIcon
+{
+    bool active;
+    int id;
+    float pos[3];
+    int type;
+    unsigned int colour;
+    int style;
+};
+
+struct SampPickup
+{
+    bool active;
+    int id;
+    int model;
+    int type;
+    float pos[3];
+};
+
+struct SampObject
+{
+    bool active;
+    int id;
+    int model;
+    float pos[3];
+    float rotation[3];
+    float drawDistance;
+    int cameraCollision;
+    float moveSpeed;
+    float targetPos[3];
+    float targetRotation[3];
+    unsigned int serial;
+};
+
+struct SampTextDraw
+{
+    bool active;
+    int id;
+    int flags;
+    float letterSizeX;
+    float letterSizeY;
+    unsigned int letterColour;
+    float textSizeX;
+    float textSizeY;
+    unsigned int boxColour;
+    int shadow;
+    int outline;
+    unsigned int backgroundColour;
+    int style;
+    int selectable;
+    float posX;
+    float posY;
+    int model;
+    float rotation[3];
+    float zoom;
+    int colour1;
+    int colour2;
+    char text[512];
+    unsigned int serial;
+};
+
+struct SampWeaponSlot
+{
+    int weapon;
+    int ammo;
+};
+
+struct SampScoreEntry
+{
+    int id;
+    int score;
+    int ping;
+};
+
 typedef void (*SampChatCallback)(void* user, const SampChatLine* line);
 typedef void (*SampLogCallback)(void* user, const char* message);
 
@@ -84,7 +246,7 @@ public:
     SampClient();
     ~SampClient();
 
-    bool Connect(const char* host, unsigned short port, const char* nickname);
+    bool Connect(const char* host, unsigned short port, const char* nickname, const char* password = NULL);
     void Disconnect();
     // Pump received packets. Call this every frame or every few milliseconds.
     void Process();
@@ -92,9 +254,19 @@ public:
     bool SendChat(const char* message);
     bool RequestClass(int classId);
     bool RequestSpawn();
+    bool SendDialogResponse(int dialogId, int response, int listItem, const char* text);
+    bool RequestScores();
     // Client-to-server on-foot sync (packet 207) in SA-MP 0.3.7 layout.
     bool SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
-                        const float velocity[3], unsigned short keys);
+                        const float velocity[3], unsigned short keys, unsigned char weapon = 0);
+    // Client-to-server driver sync (packet 200) in SA-MP 0.3.7 layout.
+    bool SendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
+                         float vehicleHealth, unsigned char health, unsigned char armour, unsigned short keys,
+                         unsigned char weapon = 0, unsigned char siren = 0, unsigned char landingGear = 0);
+    // Pickup pickup notification (RPC 131).
+    bool SendPickupPickedUp(int pickupId);
+    // Player death notification (RPC 53). The server still owns respawn.
+    bool SendPlayerDeath(int killerId, int weapon);
 
     SampState GetState() const { return state_; }
     int GetPlayerId() const { return playerId_; }
@@ -142,6 +314,9 @@ public:
     int GetCameraCut() const { return cameraCut_; }
     int GetVehicleId() const { return vehicleId_; }
     int GetVehicleSeat() const { return vehicleSeat_; }
+    bool IsControllable() const { return controllable_; }
+    float GetGravity() const { return gravity_; }
+    int GetTeam() const { return team_; }
     // Change counters: the game compares these with the values it last applied.
     unsigned int GetTeleportSerial() const { return teleportSerial_; }
     unsigned int GetCameraSerial() const { return cameraSerial_; }
@@ -149,7 +324,29 @@ public:
     unsigned int GetTimeSerial() const { return timeSerial_; }
     unsigned int GetWeatherSerial() const { return weatherSerial_; }
     unsigned int GetInteriorSerial() const { return interiorSerial_; }
+    unsigned int GetAnimationSerial() const { return animation_.serial; }
     unsigned int GetSpawnSerial() const { return spawnSerial_; }
+    unsigned int GetHealthSerial() const { return healthSerial_; }
+    unsigned int GetArmourSerial() const { return armourSerial_; }
+    unsigned int GetControllableSerial() const { return controllableSerial_; }
+    unsigned int GetGravitySerial() const { return gravitySerial_; }
+    unsigned int GetVelocitySerial() const { return velocitySerial_; }
+    void GetLocalVelocity(float out[3]) const
+    {
+        out[0] = velocity_[0];
+        out[1] = velocity_[1];
+        out[2] = velocity_[2];
+    }
+    const SampAnimation& GetLocalAnimation() const { return animation_; }
+    unsigned int GetWeaponSerial() const { return weaponSerial_; }
+    unsigned int GetGameTextSerial() const { return gameText_.serial; }
+    unsigned int GetDialogSerial() const { return dialog_.serial; }
+    unsigned int GetTextLabelEpoch() const { return textLabelEpoch_; }
+    unsigned int GetTextDrawEpoch() const { return textDrawEpoch_; }
+    unsigned int GetCheckpointSerial() const { return checkpoint_.serial; }
+    unsigned int GetMapIconEpoch() const { return mapIconEpoch_; }
+    unsigned int GetObjectEpoch() const { return objectEpoch_; }
+    unsigned int GetPickupEpoch() const { return pickupEpoch_; }
     bool IsSpectating() const { return spectating_; }
     unsigned int GetRemotePlayerEpoch() const { return remotePlayerEpoch_; }
     unsigned int GetRemoteVehicleEpoch() const { return remoteVehicleEpoch_; }
@@ -158,6 +355,21 @@ public:
     const SampRemotePlayer* GetRemotePlayers() const { return remotePlayers_; }
     const SampRemoteVehicle* GetRemoteVehicles() const { return remoteVehicles_; }
     const SampRemoteActor* GetRemoteActors() const { return remoteActors_; }
+    const SampDialog& GetDialog() const { return dialog_; }
+    const SampGameText& GetGameText() const { return gameText_; }
+    const SampTextLabel* GetTextLabels() const { return textLabels_; }
+    const SampTextDraw* GetTextDraws() const { return textDraws_; }
+    const SampCheckpoint& GetCheckpoint() const { return checkpoint_; }
+    const SampMapIcon* GetMapIcons() const { return mapIcons_; }
+    const SampObject* GetObjects() const { return objects_; }
+    const SampPickup* GetPickups() const { return pickups_; }
+    const SampAttachedObject* GetLocalAttached() const { return localAttached_; }
+    const SampWeaponSlot* GetWeapons() const { return weapons_; }
+    int GetArmedWeapon() const { return armedWeapon_; }
+    const SampScoreEntry* GetScores() const { return scores_; }
+    int GetScoreCount() const { return scoreCount_; }
+    unsigned int GetScoreSerial() const { return scoreSerial_; }
+    void ClearScoreboard() { scoreCount_ = 0; scoreSerial_++; }
 
     void SetChatCallback(SampChatCallback callback, void* user)
     {
@@ -208,6 +420,46 @@ private:
     static void OnRpcActorHealth(RakNet::RPCParameters* params, void* extra);
     static void OnRpcSetPlayerColor(RakNet::RPCParameters* params, void* extra);
 
+    static void OnRpcShowDialog(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcShowTextLabel(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcHideTextLabel(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetCheckpoint(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcDisableCheckpoint(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetRaceCheckpoint(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcDisableRaceCheckpoint(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetMapIcon(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcRemoveMapIcon(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcGiveWeapon(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcResetWeapons(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetArmedWeapon(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcApplyAnimation(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcClearTasks(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcToggleControllable(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcCreatePickup(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcDestroyPickup(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcCreateObject(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcDestroyObject(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcMoveObject(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcStopObject(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetObjectPos(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetObjectRot(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetAttachedObject(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcShowTextDraw(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcHideTextDraw(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetTextDrawString(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetVehicleHealth(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetVehicleParams(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetVehiclePos(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetVehicleZAngle(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetVehicleColours(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcEnterVehicle(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcExitVehicle(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetPlayerTeam(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetPlayerGravity(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetPlayerVelocity(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetPlayerChatBubble(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcScoresPings(RakNet::RPCParameters* params, void* extra);
+
     void HandlePlayerJoin(RakNet::RPCParameters* params);
     void HandlePlayerInit(RakNet::RPCParameters* params);
     void HandleSendClientMessage(RakNet::RPCParameters* params);
@@ -243,9 +495,51 @@ private:
     void HandleActorPos(RakNet::RPCParameters* params);
     void HandleActorHealth(RakNet::RPCParameters* params);
     void HandleSetPlayerColor(RakNet::RPCParameters* params);
-    void HandleConnectionAccepted(const unsigned char* data, int length);
 
+    void HandleShowDialog(RakNet::RPCParameters* params);
+    void HandleShowTextLabel(RakNet::RPCParameters* params);
+    void HandleHideTextLabel(RakNet::RPCParameters* params);
+    void HandleSetCheckpoint(RakNet::RPCParameters* params);
+    void HandleDisableCheckpoint(RakNet::RPCParameters* params);
+    void HandleSetRaceCheckpoint(RakNet::RPCParameters* params);
+    void HandleDisableRaceCheckpoint(RakNet::RPCParameters* params);
+    void HandleSetMapIcon(RakNet::RPCParameters* params);
+    void HandleRemoveMapIcon(RakNet::RPCParameters* params);
+    void HandleGiveWeapon(RakNet::RPCParameters* params);
+    void HandleResetWeapons(RakNet::RPCParameters* params);
+    void HandleSetArmedWeapon(RakNet::RPCParameters* params);
+    void HandleApplyAnimation(RakNet::RPCParameters* params);
+    void HandleClearTasks(RakNet::RPCParameters* params);
+    void HandleToggleControllable(RakNet::RPCParameters* params);
+    void HandleCreatePickup(RakNet::RPCParameters* params);
+    void HandleDestroyPickup(RakNet::RPCParameters* params);
+    void HandleCreateObject(RakNet::RPCParameters* params);
+    void HandleDestroyObject(RakNet::RPCParameters* params);
+    void HandleMoveObject(RakNet::RPCParameters* params);
+    void HandleStopObject(RakNet::RPCParameters* params);
+    void HandleSetObjectPos(RakNet::RPCParameters* params);
+    void HandleSetObjectRot(RakNet::RPCParameters* params);
+    void HandleSetAttachedObject(RakNet::RPCParameters* params);
+    void HandleShowTextDraw(RakNet::RPCParameters* params);
+    void HandleHideTextDraw(RakNet::RPCParameters* params);
+    void HandleSetTextDrawString(RakNet::RPCParameters* params);
+    void HandleSetVehicleHealth(RakNet::RPCParameters* params);
+    void HandleSetVehicleParams(RakNet::RPCParameters* params);
+    void HandleSetVehiclePos(RakNet::RPCParameters* params);
+    void HandleSetVehicleZAngle(RakNet::RPCParameters* params);
+    void HandleSetVehicleColours(RakNet::RPCParameters* params);
+    void HandleEnterVehicle(RakNet::RPCParameters* params);
+    void HandleExitVehicle(RakNet::RPCParameters* params);
+    void HandleSetPlayerTeam(RakNet::RPCParameters* params);
+    void HandleSetPlayerGravity(RakNet::RPCParameters* params);
+    void HandleSetPlayerVelocity(RakNet::RPCParameters* params);
+    void HandleSetPlayerChatBubble(RakNet::RPCParameters* params);
+    void HandleScoresPings(RakNet::RPCParameters* params);
+
+    void HandleConnectionAccepted(const unsigned char* data, int length);
     void HandleFootSyncPacket(RakNet::BitStream& bs);
+    void HandleVehicleSyncPacket(RakNet::BitStream& bs);
+    void HandleEnterVehiclePacket(RakNet::BitStream& bs);
     void SendClientJoin(uint32_t challenge);
     void PushChat(int playerId, const char* text);
     void Fail(const char* reason);
@@ -292,6 +586,12 @@ private:
     int cameraCut_;
     int vehicleId_;
     int vehicleSeat_;
+    bool controllable_;
+    float gravity_;
+    float velocity_[3];
+    unsigned int velocitySerial_;
+    SampAnimation animation_;
+    int team_;
     unsigned int teleportSerial_;
     unsigned int cameraSerial_;
     unsigned int skinSerial_;
@@ -299,12 +599,36 @@ private:
     unsigned int weatherSerial_;
     unsigned int interiorSerial_;
     unsigned int spawnSerial_;
+    unsigned int healthSerial_;
+    unsigned int armourSerial_;
+    unsigned int controllableSerial_;
+    unsigned int gravitySerial_;
+    unsigned int weaponSerial_;
     unsigned int remotePlayerEpoch_;
     unsigned int remoteVehicleEpoch_;
     unsigned int remoteActorEpoch_;
+    unsigned int textLabelEpoch_;
+    unsigned int textDrawEpoch_;
+    unsigned int mapIconEpoch_;
+    unsigned int objectEpoch_;
+    unsigned int pickupEpoch_;
+    unsigned int scoreSerial_;
     SampRemotePlayer remotePlayers_[SAMP_MAX_PLAYERS];
     SampRemoteVehicle remoteVehicles_[SAMP_MAX_VEHICLES];
     SampRemoteActor remoteActors_[SAMP_MAX_ACTORS];
+    SampDialog dialog_;
+    SampGameText gameText_;
+    SampTextLabel textLabels_[SAMP_MAX_TEXT_LABELS];
+    SampTextDraw textDraws_[SAMP_MAX_TEXT_DRAWS];
+    SampCheckpoint checkpoint_;
+    SampMapIcon mapIcons_[SAMP_MAX_MAP_ICONS];
+    SampObject objects_[SAMP_MAX_OBJECTS];
+    SampPickup pickups_[SAMP_MAX_PICKUPS];
+    SampAttachedObject localAttached_[SAMP_MAX_ATTACHED];
+    SampWeaponSlot weapons_[SAMP_MAX_WEAPON_SLOTS];
+    int armedWeapon_;
+    SampScoreEntry scores_[SAMP_MAX_SCORES];
+    int scoreCount_;
 };
 
 #endif

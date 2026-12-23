@@ -96,6 +96,12 @@ extern "C" void PortSampProcess(void);
 #include "Task/TaskPlayer.h"
 #include "Control/carctrl.h"
 #include "Clothes/clothes.h"
+#include "Objects/Object.h"
+#include "Control/pickups.h"
+#include "Renderer/Sprite.h"
+#include "Renderer/specialfx.h"
+#include "Animation/AnimManager.h"
+#include "Task/TaskAnims.h"
 
 // ---- SA-MP-only mode ----
 // The app boots straight into SA-MP: no start-up movies, no frontend menu and no
@@ -405,6 +411,40 @@ static bool sampPlayerTeleportPending[SAMP_MAX_PLAYERS];
 static float sampPlayerAnimSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerPrevPedPos[SAMP_MAX_PLAYERS][3];
 static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
+static unsigned int sampVehicleLastSerial[SAMP_MAX_VEHICLES];
+static unsigned int sampLocalHealthSerial = 0;
+static unsigned int sampLocalArmourSerial = 0;
+static unsigned int sampLocalWeaponSerial = 0;
+static unsigned int sampLocalAnimSerial = 0;
+static unsigned int sampLocalVelocitySerial = 0;
+static unsigned int sampLocalControllableSerial = 0;
+static int sampLastWeaponSlot[SAMP_MAX_WEAPON_SLOTS];
+static unsigned int sampCheckpointSerial = 0;
+static int sampCheckpointActive = 0;
+static unsigned int sampMapIconEpoch = 0;
+static int sampMapIconBlip[SAMP_MAX_MAP_ICONS];
+static unsigned int sampObjectEpoch = 0;
+static CObject *sampObjects[SAMP_MAX_OBJECTS];
+static unsigned int sampObjectLastSerial[SAMP_MAX_OBJECTS];
+static float sampObjectPos[SAMP_MAX_OBJECTS][3];
+static float sampObjectRot[SAMP_MAX_OBJECTS][3];
+static int sampObjectModel[SAMP_MAX_OBJECTS];
+static unsigned int sampPickupEpoch = 0;
+static int sampPickupLocal[SAMP_MAX_PICKUPS];
+static int sampPickupServerId[SAMP_MAX_PICKUPS];
+static bool sampPickupNotified[SAMP_MAX_PICKUPS];
+
+static int SampFindVehicleServerId(CVehicle *vehicle)
+{
+    if (vehicle == NULL)
+        return -1;
+    for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
+    {
+        if (sampVehicles[i] == vehicle)
+            return i;
+    }
+    return -1;
+}
 
 static bool SampLoadPedModel(int skin)
 {
@@ -477,10 +517,16 @@ static void SampTickRemoteVehicles(void)
             vehicle = CCarCtrl::CreateCarForScript(info.model, CVector(info.pos[0], info.pos[1], info.pos[2]), false);
             if (vehicle == NULL)
                 continue;
-            vehicle->SetHeading(info.angle);
+            vehicle->SetHeading(info.angle * 0.017453292519943295f);
             vehicle->m_colour1 = (uint8)info.colour1;
             vehicle->m_colour2 = (uint8)info.colour2;
+            vehicle->m_nHealth = info.health > 0.0f ? info.health : 1000.0f;
+            vehicle->m_nVehicleFlags.bEngineOn = info.engine ? true : false;
+            vehicle->m_nVehicleFlags.bLightsOn = info.lights ? true : false;
+            vehicle->m_nVehicleFlags.bIsLocked = info.doors ? true : false;
+            vehicle->m_nVehicleFlags.bSirenOrAlarm = (info.siren || info.alarm) ? true : false;
             sampVehicles[i] = vehicle;
+            sampVehicleLastSerial[i] = info.serial;
             for (int k = 0; k < 3; ++k)
                 sampVehiclePos[i][k] = info.pos[k];
             sampVehicleAngle[i] = info.angle;
@@ -501,10 +547,21 @@ static void SampTickRemoteVehicles(void)
             if (moved)
             {
                 vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2]));
-                vehicle->SetHeading(info.angle);
+                vehicle->SetHeading(info.angle * 0.017453292519943295f);
                 for (int k = 0; k < 3; ++k)
                     sampVehiclePos[i][k] = info.pos[k];
                 sampVehicleAngle[i] = info.angle;
+            }
+            if (info.serial != sampVehicleLastSerial[i])
+            {
+                sampVehicleLastSerial[i] = info.serial;
+                vehicle->m_colour1 = (uint8)info.colour1;
+                vehicle->m_colour2 = (uint8)info.colour2;
+                vehicle->m_nHealth = info.health > 0.0f ? info.health : 1000.0f;
+                vehicle->m_nVehicleFlags.bEngineOn = info.engine ? true : false;
+                vehicle->m_nVehicleFlags.bLightsOn = info.lights ? true : false;
+                vehicle->m_nVehicleFlags.bIsLocked = info.doors ? true : false;
+                vehicle->m_nVehicleFlags.bSirenOrAlarm = (info.siren || info.alarm) ? true : false;
             }
         }
     }
@@ -549,6 +606,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float angle = 0.0f;
         int skin = 0;
         unsigned int serial = 0;
+        int vehicleId = -1;
         bool active;
         if (actors)
         {
@@ -573,6 +631,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             angle = p.angle;
             skin = p.skin;
             serial = p.serial;
+            vehicleId = p.vehicleId;
         }
         if (!active)
         {
@@ -580,6 +639,15 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerHasRender[i] = false;
             if (slot != NULL)
             {
+                if (!actors && slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL)
+                {
+                    CVehicle *oldVehicle = slot->m_pMyVehicle;
+                    if (oldVehicle->pDriver == slot)
+                        oldVehicle->SetDriver(NULL);
+                    oldVehicle->RemovePassenger(slot);
+                    slot->m_pMyVehicle = NULL;
+                    slot->m_nPedFlags.bInVehicle = false;
+                }
                 CWorld::Remove(slot);
                 CWorld::RemoveReferencesToDeletedObject(slot);
                 delete slot;
@@ -658,6 +726,45 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 lastAngle = angle;
             }
             continue;
+        }
+
+        if (!actors && vehicleId >= 0 && vehicleId < SAMP_MAX_VEHICLES && sampVehicles[vehicleId] != NULL)
+        {
+            CVehicle *veh = sampVehicles[vehicleId];
+            if (!slot->m_nPedFlags.bInVehicle || slot->m_pMyVehicle != veh)
+            {
+                if (slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL && slot->m_pMyVehicle != veh)
+                {
+                    if (slot->m_pMyVehicle->pDriver == slot)
+                        slot->m_pMyVehicle->SetDriver(NULL);
+                    slot->m_pMyVehicle->RemovePassenger(slot);
+                }
+                veh->SetDriver(slot);
+                slot->m_pMyVehicle = veh;
+                slot->m_nPedFlags.bInVehicle = true;
+                slot->SetPedState(PED_DRIVING);
+                slot->SetUsesCollision(false);
+            }
+            CVector vp = veh->GetPosition();
+            slot->SetPosition(vp);
+            slot->SetHeading(veh->GetHeading());
+            sampPlayerHasRender[i] = true;
+            continue;
+        }
+        if (!actors && slot->m_nPedFlags.bInVehicle && vehicleId < 0)
+        {
+            if (slot->m_pMyVehicle != NULL)
+            {
+                if (slot->m_pMyVehicle->pDriver == slot)
+                    slot->m_pMyVehicle->SetDriver(NULL);
+                slot->m_pMyVehicle->RemovePassenger(slot);
+                slot->m_pMyVehicle = NULL;
+            }
+            slot->m_nPedFlags.bInVehicle = false;
+            slot->SetPedState(PED_IDLE);
+            slot->SetUsesCollision(true);
+            slot->GetPedIntelligence()->AddTaskDefault(
+                new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), true);
         }
 
         // Remote players run normal ped physics and a go-to task. Collision
@@ -915,6 +1022,396 @@ static void SampTickRemote(unsigned long long now)
     SampTickRemotePeds(true, now);
 }
 
+static const u_native SAMP_CHECKPOINT_IDENTIFIER = (u_native)0x53414D50;
+
+static void SampTickMapIcons(void)
+{
+    unsigned int epoch = 0;
+    {
+        SampGameUpdate u;
+        PortSampGetGameUpdate(&u);
+        epoch = u.mapIconEpoch;
+    }
+    if (epoch == sampMapIconEpoch)
+        return;
+    sampMapIconEpoch = epoch;
+    for (int i = 0; i < SAMP_MAX_MAP_ICONS; ++i)
+    {
+        if (sampMapIconBlip[i] >= 0)
+        {
+            CRadar::ClearBlip(sampMapIconBlip[i]);
+            sampMapIconBlip[i] = -1;
+        }
+    }
+    SampMapIconInfo icons[SAMP_MAX_MAP_ICONS];
+    int count = PortSampGetMapIcons(icons, SAMP_MAX_MAP_ICONS);
+    for (int i = 0; i < count && i < SAMP_MAX_MAP_ICONS; ++i)
+    {
+        if (!icons[i].active)
+            continue;
+        int blip = CRadar::SetCoordBlip(BLIPTYPE_COORDS,
+                                        CVector(icons[i].pos[0], icons[i].pos[1], icons[i].pos[2]), BLIP_COLOUR_YELLOW,
+                                        BLIPDISPLAY_BOTH, NULL);
+        sampMapIconBlip[i] = blip;
+    }
+}
+
+static void SampTickCheckpoint(void)
+{
+    SampCheckpointInfo cp;
+    PortSampGetCheckpoint(&cp);
+    if (cp.serial == sampCheckpointSerial)
+        return;
+    sampCheckpointSerial = cp.serial;
+    sampCheckpointActive = cp.active;
+    CVector pos(0.0f, 0.0f, -1000.0f);
+    float size = 0.01f;
+    uint8 alpha = 0;
+    if (cp.active)
+    {
+        pos = CVector(cp.pos[0], cp.pos[1], cp.pos[2]);
+        size = cp.size > 0.1f ? cp.size : 4.0f;
+        alpha = 255;
+    }
+    C3dMarkers::PlaceMarkerSet(SAMP_CHECKPOINT_IDENTIFIER, MARKER3D_CYLINDER2, pos, size, 255, 215, 0, alpha, 1024,
+                               0.2f, 0);
+}
+
+static void SampTickObjects(unsigned long long now)
+{
+    static unsigned long long last = 0;
+    static float lastDt = 0.033f;
+    float dt = last == 0 ? 0.033f : (float)(now - last) * 0.001f;
+    last = now;
+    if (dt < 0.001f || dt > 0.5f)
+        dt = lastDt;
+    lastDt = dt;
+
+    SampObjectInfo list[SAMP_MAX_OBJECTS];
+    int count = PortSampGetObjects(list, SAMP_MAX_OBJECTS);
+    bool active[SAMP_MAX_OBJECTS];
+    memset(active, 0, sizeof(active));
+    for (int n = 0; n < count; ++n)
+    {
+        SampObjectInfo &info = list[n];
+        if (!info.active || info.id < 0 || info.id >= SAMP_MAX_OBJECTS)
+            continue;
+        int id = info.id;
+        active[id] = true;
+        if (sampObjects[id] != NULL && sampObjectModel[id] != info.model)
+        {
+            CWorld::Remove(sampObjects[id]);
+            CWorld::RemoveReferencesToDeletedObject(sampObjects[id]);
+            delete sampObjects[id];
+            sampObjects[id] = NULL;
+        }
+        if (sampObjects[id] == NULL)
+        {
+            if (!SampHasModelInfo(info.model))
+                continue;
+            CStreaming::RequestModel(info.model, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+            CStreaming::LoadAllRequestedModels(false);
+            if (!CStreaming::HasModelLoaded(info.model))
+                continue;
+            CObject *obj = CObject::Create(info.model, true);
+            if (obj == NULL)
+                continue;
+            CWorld::Add(obj);
+            sampObjects[id] = obj;
+            sampObjectModel[id] = info.model;
+            sampObjectLastSerial[id] = info.serial - 1;
+            for (int k = 0; k < 3; ++k)
+            {
+                sampObjectPos[id][k] = info.pos[k];
+                sampObjectRot[id][k] = info.rotation[k];
+            }
+        }
+        if (info.serial != sampObjectLastSerial[id])
+        {
+            sampObjectLastSerial[id] = info.serial;
+            for (int k = 0; k < 3; ++k)
+            {
+                sampObjectPos[id][k] = info.pos[k];
+                sampObjectRot[id][k] = info.rotation[k];
+            }
+        }
+        if (info.moveSpeed > 0.01f)
+        {
+            float step = info.moveSpeed * dt;
+            bool done = true;
+            for (int k = 0; k < 3; ++k)
+            {
+                float delta = info.targetPos[k] - sampObjectPos[id][k];
+                if (fabsf(delta) > 0.001f)
+                {
+                    done = false;
+                    float move = delta;
+                    if (move > step)
+                        move = step;
+                    if (move < -step)
+                        move = -step;
+                    sampObjectPos[id][k] += move;
+                }
+                float rdelta = info.targetRotation[k] - sampObjectRot[id][k];
+                if (fabsf(rdelta) > 0.05f)
+                {
+                    float rmove = rdelta;
+                    if (rmove > 90.0f * dt)
+                        rmove = 90.0f * dt;
+                    if (rmove < -90.0f * dt)
+                        rmove = -90.0f * dt;
+                    sampObjectRot[id][k] += rmove;
+                }
+            }
+            if (done)
+            {
+                for (int k = 0; k < 3; ++k)
+                    sampObjectRot[id][k] = info.targetRotation[k];
+            }
+        }
+        else
+        {
+            for (int k = 0; k < 3; ++k)
+            {
+                sampObjectPos[id][k] = info.pos[k];
+                sampObjectRot[id][k] = info.rotation[k];
+            }
+        }
+        CObject *obj = sampObjects[id];
+        obj->SetPosition(CVector(sampObjectPos[id][0], sampObjectPos[id][1], sampObjectPos[id][2]));
+        const float degToRad = 0.017453292519943295f;
+        obj->SetOrientation(sampObjectRot[id][0] * degToRad, sampObjectRot[id][1] * degToRad,
+                            sampObjectRot[id][2] * degToRad);
+    }
+    for (int id = 0; id < SAMP_MAX_OBJECTS; ++id)
+    {
+        if (!active[id] && sampObjects[id] != NULL)
+        {
+            CWorld::Remove(sampObjects[id]);
+            CWorld::RemoveReferencesToDeletedObject(sampObjects[id]);
+            delete sampObjects[id];
+            sampObjects[id] = NULL;
+            sampObjectModel[id] = 0;
+            sampObjectLastSerial[id] = 0;
+        }
+    }
+}
+
+static void SampTickPickups(unsigned long long now)
+{
+    static unsigned long long last = 0;
+    if (now - last < 100)
+        return;
+    last = now;
+    SampPickupInfo list[SAMP_MAX_PICKUPS];
+    int count = PortSampGetPickups(list, SAMP_MAX_PICKUPS);
+    bool seen[SAMP_MAX_PICKUPS];
+    memset(seen, 0, sizeof(seen));
+    for (int n = 0; n < count; ++n)
+    {
+        SampPickupInfo &info = list[n];
+        if (!info.active)
+            continue;
+        int slot = -1;
+        for (int i = 0; i < SAMP_MAX_PICKUPS; ++i)
+        {
+            if (sampPickupLocal[i] >= 0 && sampPickupServerId[i] == info.id)
+            {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0)
+        {
+            for (int i = 0; i < SAMP_MAX_PICKUPS; ++i)
+            {
+                if (sampPickupLocal[i] < 0)
+                {
+                    slot = i;
+                    break;
+                }
+            }
+        }
+        if (slot < 0)
+            continue;
+        seen[slot] = true;
+        if (sampPickupLocal[slot] < 0)
+        {
+            int local = CPickups::GenerateNewOne(CVector(info.pos[0], info.pos[1], info.pos[2]), (UInt32)info.model,
+                                                 (UInt8)info.type, 0, 0, false, NULL);
+            if (local < 0)
+                continue;
+            sampPickupLocal[slot] = local;
+            sampPickupServerId[slot] = info.id;
+            sampPickupNotified[slot] = false;
+        }
+    }
+    for (int i = 0; i < SAMP_MAX_PICKUPS; ++i)
+    {
+        if (sampPickupLocal[i] < 0)
+            continue;
+        if (!seen[i])
+        {
+            CPickups::RemovePickUp(sampPickupLocal[i]);
+            sampPickupLocal[i] = -1;
+            sampPickupServerId[i] = -1;
+            sampPickupNotified[i] = false;
+            continue;
+        }
+        if (!sampPickupNotified[i] && CPickups::IsPickUpPickedUp(sampPickupLocal[i]))
+        {
+            sampPickupNotified[i] = true;
+            PortSampSendPickupPickedUp(sampPickupServerId[i]);
+        }
+    }
+}
+
+static void SampTickScreenLabels(void)
+{
+    SampTextLabelInfo labels[SAMP_MAX_TEXT_LABELS];
+    SampScreenLabel out[SAMP_MAX_TEXT_LABELS];
+    int count = PortSampGetTextLabels(labels, SAMP_MAX_TEXT_LABELS);
+    int outCount = 0;
+    CVector playerPos = FindPlayerCentreOfWorld(0);
+    for (int i = 0; i < count && outCount < SAMP_MAX_TEXT_LABELS; ++i)
+    {
+        SampTextLabelInfo &l = labels[i];
+        if (!l.active || l.text[0] == 0)
+            continue;
+        float dx = l.pos[0] - playerPos.x;
+        float dy = l.pos[1] - playerPos.y;
+        float dz = l.pos[2] - (playerPos.z + 1.0f);
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (l.drawDistance > 0.0f && dist > l.drawDistance)
+            continue;
+        RwV3d in;
+        in.x = l.pos[0];
+        in.y = l.pos[1];
+        in.z = l.pos[2] + 1.0f;
+        RwV3d screen;
+        float sx = 0.0f, sy = 0.0f;
+        if (!CSprite::CalcScreenCoors(in, &screen, &sx, &sy, true, true))
+            continue;
+        if (screen.x < -500.0f || screen.y < -500.0f || screen.x > 6000.0f || screen.y > 6000.0f)
+            continue;
+        SampScreenLabel &o = out[outCount++];
+        memset(&o, 0, sizeof(o));
+        o.active = 1;
+        o.id = l.id;
+        o.screenX = screen.x;
+        o.screenY = screen.y;
+        o.colour = l.colour;
+        o.serial = l.serial;
+        snprintf(o.text, sizeof(o.text), "%s", l.text);
+    }
+    PortSampSetScreenLabels(out, outCount);
+}
+
+static void SampTickLocalFeatures(CPlayerPed *ped, const SampGameUpdate &u)
+{
+    static unsigned long long lastLabels = 0;
+    unsigned long long now = SampMillis();
+    if (now - lastLabels >= 60)
+    {
+        lastLabels = now;
+        SampTickMapIcons();
+        SampTickCheckpoint();
+        SampTickObjects(now);
+        SampTickPickups(now);
+        SampTickScreenLabels();
+    }
+
+    if (ped == NULL)
+        return;
+    if (u.healthSerial != sampLocalHealthSerial || u.armourSerial != sampLocalArmourSerial)
+    {
+        bool healthChanged = u.healthSerial != sampLocalHealthSerial;
+        bool armourChanged = u.armourSerial != sampLocalArmourSerial;
+        sampLocalHealthSerial = u.healthSerial;
+        sampLocalArmourSerial = u.armourSerial;
+        if (ped->IsAlive())
+        {
+            if (healthChanged)
+                ped->m_nHealth = u.health;
+            if (armourChanged)
+                ped->m_nArmour = u.armour;
+        }
+    }
+    if (u.weaponSerial != sampLocalWeaponSerial)
+    {
+        sampLocalWeaponSerial = u.weaponSerial;
+        int weapons[SAMP_MAX_WEAPON_SLOTS];
+        int ammo[SAMP_MAX_WEAPON_SLOTS];
+        int count = PortSampGetWeaponSlots(weapons, ammo, SAMP_MAX_WEAPON_SLOTS);
+        bool any = false;
+        for (int i = 0; i < count; ++i)
+        {
+            if (weapons[i] > 0)
+                any = true;
+        }
+        if (!any)
+        {
+            ped->ClearWeapons();
+            for (int i = 0; i < SAMP_MAX_WEAPON_SLOTS; ++i)
+                sampLastWeaponSlot[i] = 0;
+        }
+        else
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                if (weapons[i] > 0 && weapons[i] != sampLastWeaponSlot[i])
+                {
+                    ped->GiveWeapon((eWeaponType)weapons[i], (UInt32)ammo[i], false);
+                    sampLastWeaponSlot[i] = weapons[i];
+                }
+            }
+            int armed = PortSampGetArmedWeapon();
+            if (armed > 0)
+                ped->SetCurrentWeapon((eWeaponType)armed);
+        }
+    }
+    if (u.animationSerial != sampLocalAnimSerial)
+    {
+        sampLocalAnimSerial = u.animationSerial;
+        SampAnimationInfo anim;
+        PortSampGetLocalAnimation(&anim);
+        if (anim.active)
+        {
+            int block = CAnimManager::GetAnimationBlockIndex(anim.lib);
+            if (block >= 0)
+            {
+                CStreaming::RequestAnimations(block, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+                CStreaming::LoadAllRequestedModels(false);
+                if (CStreaming::HasModelLoaded(block + RESOURCE_ID_IFP))
+                {
+                    CAnimManager::AddAnimBlockRef(block);
+                    ped->GetPedIntelligence()->AddTaskDefault(
+                        new CTaskSimpleRunNamedAnim(anim.name, anim.lib, 0, anim.delta, anim.time, false, false, false,
+                                                    anim.freeze != 0),
+                        true);
+                }
+            }
+        }
+    }
+    if (u.velocitySerial != sampLocalVelocitySerial)
+    {
+        sampLocalVelocitySerial = u.velocitySerial;
+        ped->SetMoveSpeed(CVector(u.velocity[0], u.velocity[1], u.velocity[2]));
+    }
+    if (u.controllableSerial != sampLocalControllableSerial)
+    {
+        sampLocalControllableSerial = u.controllableSerial;
+        CPad *pad = CPad::GetPad(0);
+        if (pad != NULL)
+        {
+            if (u.controllable)
+                pad->EnableControlsScript();
+            else
+                pad->DisableControlsScript();
+        }
+    }
+}
+
 // Apply the SA-MP state to the game and send the local on-foot sync.
 static void PortSampTick(void)
 {
@@ -934,6 +1431,21 @@ static void PortSampTick(void)
     static unsigned long long lastDiag = 0;
 
     PortTraceStage("SAMP/PortSampTick");
+    static bool featureInit = false;
+    if (!featureInit)
+    {
+        featureInit = true;
+        for (int i = 0; i < SAMP_MAX_MAP_ICONS; ++i)
+            sampMapIconBlip[i] = -1;
+        for (int i = 0; i < SAMP_MAX_PICKUPS; ++i)
+        {
+            sampPickupLocal[i] = -1;
+            sampPickupServerId[i] = -1;
+            sampPickupNotified[i] = false;
+        }
+        for (int i = 0; i < SAMP_MAX_WEAPON_SLOTS; ++i)
+            sampLastWeaponSlot[i] = 0;
+    }
     if (!loggedPolicy)
     {
         loggedPolicy = true;
@@ -1035,6 +1547,8 @@ static void PortSampTick(void)
                 ped->m_nHealth = 100.0f;
             }
 
+            SampTickLocalFeatures(ped, u);
+
             int wantedLevel = (int)ped->GetWantedLevel();
             if (wantedLevel != lastWantedLevel)
             {
@@ -1060,6 +1574,8 @@ static void PortSampTick(void)
                 snprintf(line, sizeof(line), "local player %s (health %.0f, wanted %d)", alive ? "is alive" : "died",
                          ped->m_nHealth, wantedLevel);
                 SampLog(line);
+                if (alive == 0 && lastAlive == 1 && u.spawned)
+                    PortSampSendPlayerDeath(-1, 0);
                 lastAlive = alive;
             }
 
@@ -1067,13 +1583,31 @@ static void PortSampTick(void)
             if (u.spawned && now - lastSync >= 50)
             {
                 lastSync = now;
-                CVector pos = ped->GetPosition();
-                CVector &vel = ped->GetMoveSpeed();
                 int health = (int)(ped->m_nHealth + 0.5f);
                 int armour = (int)(ped->m_nArmour + 0.5f);
-                const float p[3] = {pos.x, pos.y, pos.z};
-                const float v[3] = {vel.x, vel.y, vel.z};
-                PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, 0);
+                int weapon = (int)ped->GetWeapon()->GetWeaponType();
+                CVehicle *localVehicle = FindPlayerVehicle(0);
+                int serverVehicleId = SampFindVehicleServerId(localVehicle);
+                if (localVehicle != NULL && serverVehicleId >= 0)
+                {
+                    CVector pos = localVehicle->GetPosition();
+                    CVector &vel = localVehicle->GetMoveSpeed();
+                    const float p[3] = {pos.x, pos.y, pos.z};
+                    const float v[3] = {vel.x, vel.y, vel.z};
+                    float heading = localVehicle->GetHeading();
+                    float half = heading * 0.5f;
+                    const float rot[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
+                    PortSampSendVehicleSync(serverVehicleId, p, rot, v, localVehicle->m_nHealth, health, armour, 0,
+                                            weapon, localVehicle->m_nVehicleFlags.bSirenOrAlarm ? 1 : 0, 0);
+                }
+                else
+                {
+                    CVector pos = ped->GetPosition();
+                    CVector &vel = ped->GetMoveSpeed();
+                    const float p[3] = {pos.x, pos.y, pos.z};
+                    const float v[3] = {vel.x, vel.y, vel.z};
+                    PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, 0, weapon);
+                }
             }
             if (now - lastDiag >= 2000)
             {

@@ -43,6 +43,9 @@ char g_logRing[LOG_RING_MAX][LOG_LINE_MAX];
 int g_logRead = 0;
 int g_logCount = 0;
 
+SampScreenLabel g_screenLabels[SAMP_BRIDGE_MAX_TEXT_LABELS];
+int g_screenLabelCount = 0;
+
 void BridgeLog(const char* format, ...)
 {
     char message[512];
@@ -134,14 +137,19 @@ void PortSampInit(const char* userDir)
 
 void PortSampConnect(const char* host, int port, const char* nickname)
 {
+    PortSampConnectEx(host, port, nickname, NULL);
+}
+
+void PortSampConnectEx(const char* host, int port, const char* nickname, const char* password)
+{
     pthread_mutex_lock(&g_mutex);
     g_client.Disconnect();
     ClearPending();
     g_client.SetChatCallback(&OnChatLine, NULL);
     g_client.SetLogCallback(&OnClientLog, NULL);
-    BridgeLog("connect requested: host=%s port=%d nick='%s'", host ? host : "(null)", port,
-              nickname ? nickname : "(null)");
-    g_client.Connect(host, (unsigned short)port, nickname);
+    BridgeLog("connect requested: host=%s port=%d nick='%s' password=%s", host ? host : "(null)", port,
+              nickname ? nickname : "(null)", (password != NULL && *password != 0) ? "set" : "none");
+    g_client.Connect(host, (unsigned short)port, nickname, password);
     pthread_mutex_unlock(&g_mutex);
 }
 
@@ -360,11 +368,30 @@ void PortSampGetGameUpdate(SampGameUpdate* out)
     out->remotePlayerEpoch = g_client.GetRemotePlayerEpoch();
     out->remoteVehicleEpoch = g_client.GetRemoteVehicleEpoch();
     out->remoteActorEpoch = g_client.GetRemoteActorEpoch();
+    out->healthSerial = g_client.GetHealthSerial();
+    out->armourSerial = g_client.GetArmourSerial();
+    g_client.GetLocalVelocity(out->velocity);
+    out->velocitySerial = g_client.GetVelocitySerial();
+    out->controllable = g_client.IsControllable() ? 1 : 0;
+    out->controllableSerial = g_client.GetControllableSerial();
+    out->gravity = g_client.GetGravity();
+    out->gravitySerial = g_client.GetGravitySerial();
+    out->animationSerial = g_client.GetAnimationSerial();
+    out->weaponSerial = g_client.GetWeaponSerial();
+    out->dialogSerial = g_client.GetDialogSerial();
+    out->gameTextSerial = g_client.GetGameTextSerial();
+    out->textLabelEpoch = g_client.GetTextLabelEpoch();
+    out->textDrawEpoch = g_client.GetTextDrawEpoch();
+    out->checkpointSerial = g_client.GetCheckpointSerial();
+    out->mapIconEpoch = g_client.GetMapIconEpoch();
+    out->objectEpoch = g_client.GetObjectEpoch();
+    out->pickupEpoch = g_client.GetPickupEpoch();
+    out->team = g_client.GetTeam();
     pthread_mutex_unlock(&g_mutex);
 }
 
 int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
-                           int keys)
+                           int keys, int weapon)
 {
     if (pos == NULL || velocity == NULL)
         return 0;
@@ -378,7 +405,31 @@ int PortSampSendOnFootSync(const float pos[3], float heading, int health, int ar
         armour = 255;
     pthread_mutex_lock(&g_mutex);
     int ok = g_client.SendOnFootSync(pos, heading, (unsigned char)health, (unsigned char)armour, velocity,
-                                     (unsigned short)keys)
+                                     (unsigned short)keys, (unsigned char)(weapon & 0xFF))
+                 ? 1
+                 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
+                            float vehicleHealth, int health, int armour, int keys, int weapon, int siren,
+                            int landingGear)
+{
+    if (pos == NULL || rotation == NULL || velocity == NULL)
+        return 0;
+    if (health < 0)
+        health = 0;
+    if (health > 255)
+        health = 255;
+    if (armour < 0)
+        armour = 0;
+    if (armour > 255)
+        armour = 255;
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendVehicleSync(vehicleId, pos, rotation, velocity, vehicleHealth, (unsigned char)health,
+                                      (unsigned char)armour, (unsigned short)keys, (unsigned char)(weapon & 0xFF),
+                                      (unsigned char)(siren & 0xFF), (unsigned char)(landingGear & 0xFF))
                  ? 1
                  : 0;
     pthread_mutex_unlock(&g_mutex);
@@ -418,6 +469,27 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     out->angle = p.angle;
     out->colour = p.colour;
     out->serial = p.serial;
+    out->health = p.health;
+    out->armour = p.armour;
+    out->weapon = p.weapon;
+    out->vehicleId = p.vehicleId;
+    out->animId = p.animId;
+    out->animFlags = p.animFlags;
+    for (int i = 0; i < SAMP_BRIDGE_MAX_ATTACHED; ++i)
+    {
+        const SampAttachedObject& a = p.attached[i];
+        out->attached[i].active = a.active ? 1 : 0;
+        out->attached[i].model = a.model;
+        out->attached[i].bone = a.bone;
+        for (int j = 0; j < 3; ++j)
+        {
+            out->attached[i].offset[j] = a.offset[j];
+            out->attached[i].rotation[j] = a.rotation[j];
+            out->attached[i].scale[j] = a.scale[j];
+        }
+        out->attached[i].colour1 = a.colour1;
+        out->attached[i].colour2 = a.colour2;
+    }
     int active = out->active;
     pthread_mutex_unlock(&g_mutex);
     return active;
@@ -440,6 +512,15 @@ int PortSampGetRemoteVehicle(int index, SampRemoteVehicleInfo* out)
     out->colour2 = v.colour2;
     out->health = v.health;
     out->interior = v.interior;
+    out->engine = v.engine;
+    out->lights = v.lights;
+    out->alarm = v.alarm;
+    out->doors = v.doors;
+    out->bonnet = v.bonnet;
+    out->boot = v.boot;
+    out->objective = v.objective;
+    out->siren = v.siren;
+    out->serial = v.serial;
     int active = out->active;
     pthread_mutex_unlock(&g_mutex);
     return active;
@@ -463,6 +544,363 @@ int PortSampGetRemoteActor(int index, SampRemoteActorInfo* out)
     int active = out->active;
     pthread_mutex_unlock(&g_mutex);
     return active;
+}
+
+int PortSampSendDialogResponse(int dialogId, int response, int listItem, const char* text)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendDialogResponse(dialogId, response, listItem, text ? text : "") ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampRequestScores(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.RequestScores() ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendPickupPickedUp(int pickupId)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendPickupPickedUp(pickupId) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendPlayerDeath(int killerId, int weapon)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendPlayerDeath(killerId, weapon) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+void PortSampGetDialog(SampDialogInfo* out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&g_mutex);
+    const SampDialog& d = g_client.GetDialog();
+    out->active = d.active ? 1 : 0;
+    out->id = d.id;
+    out->style = d.style;
+    snprintf(out->title, sizeof(out->title), "%s", d.title);
+    snprintf(out->button1, sizeof(out->button1), "%s", d.button1);
+    snprintf(out->button2, sizeof(out->button2), "%s", d.button2);
+    snprintf(out->body, sizeof(out->body), "%s", d.body);
+    out->serial = d.serial;
+    pthread_mutex_unlock(&g_mutex);
+}
+
+void PortSampGetGameText(SampGameTextInfo* out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&g_mutex);
+    const SampGameText& t = g_client.GetGameText();
+    out->active = t.active ? 1 : 0;
+    snprintf(out->text, sizeof(out->text), "%s", t.text);
+    out->style = t.style;
+    out->durationMs = t.durationMs;
+    out->serial = t.serial;
+    pthread_mutex_unlock(&g_mutex);
+}
+
+int PortSampGetTextLabels(SampTextLabelInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    int count = 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampTextLabel* labels = g_client.GetTextLabels();
+    for (int i = 0; i < SAMP_MAX_TEXT_LABELS && count < maxCount; ++i)
+    {
+        const SampTextLabel& l = labels[i];
+        if (!l.active)
+            continue;
+        SampTextLabelInfo& o = out[count++];
+        memset(&o, 0, sizeof(o));
+        o.active = 1;
+        o.id = l.id;
+        o.colour = l.colour;
+        for (int j = 0; j < 3; ++j)
+            o.pos[j] = l.pos[j];
+        o.drawDistance = l.drawDistance;
+        o.los = l.los;
+        o.playerAttach = l.playerAttach;
+        o.vehicleAttach = l.vehicleAttach;
+        snprintf(o.text, sizeof(o.text), "%s", l.text);
+        o.serial = l.serial;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+int PortSampGetTextDraws(SampTextDrawInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    int count = 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampTextDraw* draws = g_client.GetTextDraws();
+    for (int i = 0; i < SAMP_MAX_TEXT_DRAWS && count < maxCount; ++i)
+    {
+        const SampTextDraw& t = draws[i];
+        if (!t.active)
+            continue;
+        SampTextDrawInfo& o = out[count++];
+        memset(&o, 0, sizeof(o));
+        o.active = 1;
+        o.id = t.id;
+        o.flags = t.flags;
+        o.letterSizeX = t.letterSizeX;
+        o.letterSizeY = t.letterSizeY;
+        o.letterColour = t.letterColour;
+        o.textSizeX = t.textSizeX;
+        o.textSizeY = t.textSizeY;
+        o.boxColour = t.boxColour;
+        o.shadow = t.shadow;
+        o.outline = t.outline;
+        o.backgroundColour = t.backgroundColour;
+        o.style = t.style;
+        o.selectable = t.selectable;
+        o.posX = t.posX;
+        o.posY = t.posY;
+        o.model = t.model;
+        for (int j = 0; j < 3; ++j)
+            o.rotation[j] = t.rotation[j];
+        o.zoom = t.zoom;
+        o.colour1 = t.colour1;
+        o.colour2 = t.colour2;
+        snprintf(o.text, sizeof(o.text), "%s", t.text);
+        o.serial = t.serial;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+int PortSampGetScores(SampScoreInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    int count = g_client.GetScoreCount();
+    if (count > maxCount)
+        count = maxCount;
+    const SampScoreEntry* entries = g_client.GetScores();
+    for (int i = 0; i < count; ++i)
+    {
+        out[i].id = entries[i].id;
+        out[i].score = entries[i].score;
+        out[i].ping = entries[i].ping;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+int PortSampGetWeaponSlots(int* weapons, int* ammo, int maxCount)
+{
+    if (weapons == NULL || ammo == NULL || maxCount <= 0)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    int count = maxCount < SAMP_MAX_WEAPON_SLOTS ? maxCount : SAMP_MAX_WEAPON_SLOTS;
+    const SampWeaponSlot* slots = g_client.GetWeapons();
+    for (int i = 0; i < count; ++i)
+    {
+        weapons[i] = slots[i].weapon;
+        ammo[i] = slots[i].ammo;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+int PortSampGetArmedWeapon(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int w = g_client.GetArmedWeapon();
+    pthread_mutex_unlock(&g_mutex);
+    return w;
+}
+
+int PortSampGetLocalAttached(SampAttachedInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    int count = maxCount < SAMP_MAX_ATTACHED ? maxCount : SAMP_MAX_ATTACHED;
+    const SampAttachedObject* src = g_client.GetLocalAttached();
+    for (int i = 0; i < count; ++i)
+    {
+        const SampAttachedObject& a = src[i];
+        out[i].active = a.active ? 1 : 0;
+        out[i].model = a.model;
+        out[i].bone = a.bone;
+        for (int j = 0; j < 3; ++j)
+        {
+            out[i].offset[j] = a.offset[j];
+            out[i].rotation[j] = a.rotation[j];
+            out[i].scale[j] = a.scale[j];
+        }
+        out[i].colour1 = a.colour1;
+        out[i].colour2 = a.colour2;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+void PortSampGetLocalAnimation(SampAnimationInfo* out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&g_mutex);
+    const SampAnimation& a = g_client.GetLocalAnimation();
+    out->active = a.active ? 1 : 0;
+    snprintf(out->lib, sizeof(out->lib), "%s", a.lib);
+    snprintf(out->name, sizeof(out->name), "%s", a.name);
+    out->delta = a.delta;
+    out->loop = a.loop;
+    out->lockX = a.lockX;
+    out->lockY = a.lockY;
+    out->freeze = a.freeze;
+    out->time = a.time;
+    out->serial = a.serial;
+    pthread_mutex_unlock(&g_mutex);
+}
+
+int PortSampGetObjects(SampObjectInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    int count = 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampObject* objects = g_client.GetObjects();
+    for (int i = 0; i < SAMP_MAX_OBJECTS && count < maxCount; ++i)
+    {
+        const SampObject& s = objects[i];
+        if (!s.active)
+            continue;
+        SampObjectInfo& o = out[count++];
+        memset(&o, 0, sizeof(o));
+        o.active = 1;
+        o.id = s.id;
+        o.model = s.model;
+        for (int j = 0; j < 3; ++j)
+        {
+            o.pos[j] = s.pos[j];
+            o.rotation[j] = s.rotation[j];
+            o.targetPos[j] = s.targetPos[j];
+            o.targetRotation[j] = s.targetRotation[j];
+        }
+        o.drawDistance = s.drawDistance;
+        o.cameraCollision = s.cameraCollision;
+        o.moveSpeed = s.moveSpeed;
+        o.serial = s.serial;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+int PortSampGetPickups(SampPickupInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    int count = 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampPickup* pickups = g_client.GetPickups();
+    for (int i = 0; i < SAMP_MAX_PICKUPS && count < maxCount; ++i)
+    {
+        const SampPickup& p = pickups[i];
+        if (!p.active)
+            continue;
+        SampPickupInfo& o = out[count++];
+        memset(&o, 0, sizeof(o));
+        o.active = 1;
+        o.id = p.id;
+        o.model = p.model;
+        o.type = p.type;
+        for (int j = 0; j < 3; ++j)
+            o.pos[j] = p.pos[j];
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+int PortSampGetMapIcons(SampMapIconInfo* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    int count = 0;
+    pthread_mutex_lock(&g_mutex);
+    const SampMapIcon* icons = g_client.GetMapIcons();
+    for (int i = 0; i < SAMP_MAX_MAP_ICONS && count < maxCount; ++i)
+    {
+        const SampMapIcon& m = icons[i];
+        if (!m.active)
+            continue;
+        SampMapIconInfo& o = out[count++];
+        memset(&o, 0, sizeof(o));
+        o.active = 1;
+        o.id = m.id;
+        for (int j = 0; j < 3; ++j)
+            o.pos[j] = m.pos[j];
+        o.type = m.type;
+        o.colour = m.colour;
+        o.style = m.style;
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return count;
+}
+
+void PortSampGetCheckpoint(SampCheckpointInfo* out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&g_mutex);
+    const SampCheckpoint& c = g_client.GetCheckpoint();
+    out->active = c.active ? 1 : 0;
+    out->type = c.type;
+    for (int j = 0; j < 3; ++j)
+    {
+        out->pos[j] = c.pos[j];
+        out->nextPos[j] = c.nextPos[j];
+    }
+    out->size = c.size;
+    out->serial = c.serial;
+    pthread_mutex_unlock(&g_mutex);
+}
+
+void PortSampSetScreenLabels(const SampScreenLabel* labels, int count)
+{
+    if (count < 0)
+        count = 0;
+    if (count > SAMP_BRIDGE_MAX_TEXT_LABELS)
+        count = SAMP_BRIDGE_MAX_TEXT_LABELS;
+    pthread_mutex_lock(&g_mutex);
+    g_screenLabelCount = count;
+    if (labels != NULL && count > 0)
+        memcpy(g_screenLabels, labels, sizeof(SampScreenLabel) * (size_t)count);
+    pthread_mutex_unlock(&g_mutex);
+}
+
+int PortSampGetScreenLabels(SampScreenLabel* out, int maxCount)
+{
+    if (out == NULL || maxCount <= 0)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    int count = g_screenLabelCount;
+    if (count > maxCount)
+        count = maxCount;
+    if (count > 0)
+        memcpy(out, g_screenLabels, sizeof(SampScreenLabel) * (size_t)count);
+    pthread_mutex_unlock(&g_mutex);
+    return count;
 }
 
 }  // extern "C"

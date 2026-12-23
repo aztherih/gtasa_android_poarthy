@@ -1,0 +1,265 @@
+// NPC-in-car and server-authoritative hit test.
+// The server puts one NPC in a car and drives it. A second NPC stands on the
+// sand. When a player drives a vehicle into a standing NPC, the server applies
+// the damage and the death; the client only displays the server state.
+
+#include <open.mp>
+
+#define LOG_TAG "[SAMPTEST] "
+#define CAR_NPC 0
+#define TARGET_NPC 1
+
+new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 355.0};
+
+new gCar;
+new gNpcs[3];
+new gNpcSpawned[3];
+new gCarNpcForward = 1;
+new gTargetHealth = 100;
+new gHitCooldown[3];
+
+public OnGameModeInit()
+{
+    print(LOG_TAG "OnGameModeInit: start (samp_npc_car)");
+    SetGameModeText("SA-MP NPC Car Test");
+    AddPlayerClass(0, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2], gSpawnPos[3],
+        WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
+
+    gCar = AddStaticVehicleEx(411, -1290.0, 2521.0, 87.05, 0.0, 126, 126, -1);
+    printf(LOG_TAG "vehicle created: %d", gCar);
+
+    gNpcs[CAR_NPC] = NPC_Create("CarDriver");
+    gNpcs[TARGET_NPC] = NPC_Create("TargetNpc");
+    gNpcs[2] = NPC_Create("WalkingNpc");
+    if (gNpcs[CAR_NPC] != INVALID_NPC_ID)
+        printf(LOG_TAG "NPC car driver created: %d", gNpcs[CAR_NPC]);
+    if (gNpcs[TARGET_NPC] != INVALID_NPC_ID)
+        printf(LOG_TAG "NPC target created: %d", gNpcs[TARGET_NPC]);
+    if (gNpcs[2] != INVALID_NPC_ID)
+        printf(LOG_TAG "NPC walker created: %d", gNpcs[2]);
+
+    SetTimer("NpcCarTick", 1000, true);
+    SetTimer("TargetTimer", 2000, true);
+    printf(LOG_TAG "OnGameModeInit: done (vehicles=1 npcs=3)");
+    return 1;
+}
+
+public OnGameModeExit()
+{
+    for (new i = 0; i < 3; i++)
+    {
+        if (gNpcs[i] != INVALID_NPC_ID && NPC_IsValid(gNpcs[i]))
+            NPC_Destroy(gNpcs[i]);
+    }
+    if (gCar != INVALID_VEHICLE_ID)
+        DestroyVehicle(gCar);
+    return 1;
+}
+
+public OnNPCCreate(npcid)
+{
+    SetTimerEx("SpawnTestNpc", 100, false, "i", npcid);
+    return 1;
+}
+
+forward SpawnTestNpc(npcid);
+public SpawnTestNpc(npcid)
+{
+    if (npcid == gNpcs[CAR_NPC])
+        NPC_SetPos(npcid, -1290.0, 2521.0, 87.05);
+    else if (npcid == gNpcs[TARGET_NPC])
+        NPC_SetPos(npcid, -1296.0, 2510.0, 87.05);
+    else
+        NPC_SetPos(npcid, -1284.0, 2510.0, 87.05);
+    NPC_SetFacingAngle(npcid, 0.0);
+    NPC_Spawn(npcid);
+    return 1;
+}
+
+public OnNPCSpawn(npcid)
+{
+    if (npcid == gNpcs[CAR_NPC])
+    {
+        gNpcSpawned[CAR_NPC] = 1;
+        NPC_SetSkin(npcid, 29);
+        SetPlayerColor(npcid, 0xFF6347FF);
+        if (gCar != INVALID_VEHICLE_ID)
+        {
+            NPC_PutInVehicle(npcid, gCar, 0);
+            NPC_Move(npcid, -1290.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+            printf(LOG_TAG "car NPC %d put in vehicle %d and told to drive", npcid, gCar);
+        }
+    }
+    else if (npcid == gNpcs[TARGET_NPC])
+    {
+        gNpcSpawned[TARGET_NPC] = 1;
+        NPC_SetSkin(npcid, 29);
+        NPC_SetHealth(npcid, 100.0);
+        SetPlayerColor(npcid, 0xFF6347FF);
+        printf(LOG_TAG "target NPC %d spawned with 100 health", npcid);
+    }
+    else
+    {
+        gNpcSpawned[2] = 1;
+        NPC_SetSkin(npcid, 7);
+        SetPlayerColor(npcid, 0xFF6347FF);
+        NPC_Move(npcid, -1284.0, 2518.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+    }
+    return 1;
+}
+
+forward NpcCarTick();
+public NpcCarTick()
+{
+    if (gNpcs[CAR_NPC] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[CAR_NPC]) || !gNpcSpawned[CAR_NPC])
+        return 1;
+    if (NPC_IsMoving(gNpcs[CAR_NPC]))
+        return 1;
+    if (gCarNpcForward)
+    {
+        gCarNpcForward = 0;
+        NPC_Move(gNpcs[CAR_NPC], -1290.0, 2520.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+    }
+    else
+    {
+        gCarNpcForward = 1;
+        NPC_Move(gNpcs[CAR_NPC], -1290.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+    }
+    return 1;
+}
+
+// Server-side hit check. The client does not decide NPC damage.
+public OnPlayerUpdate(playerid)
+{
+    if (GetPlayerState(playerid) != PLAYER_STATE_DRIVER)
+        return 1;
+    new vehicleid = GetPlayerVehicleID(playerid);
+    if (vehicleid == INVALID_VEHICLE_ID)
+        return 1;
+    new Float:vx, Float:vy, Float:vz;
+    GetVehiclePos(vehicleid, vx, vy, vz);
+    for (new i = 0; i < 3; i++)
+    {
+        if (i == CAR_NPC || gNpcs[i] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[i]) || !gNpcSpawned[i])
+            continue;
+        if (gHitCooldown[i] > 0)
+            continue;
+        new Float:nx, Float:ny, Float:nz;
+        NPC_GetPos(gNpcs[i], nx, ny, nz);
+        new Float:dx = vx - nx;
+        new Float:dy = vy - ny;
+        if (dx * dx + dy * dy < 3.0)
+        {
+            new Float:oldHealth = NPC_GetHealth(gNpcs[i]);
+            new Float:health = oldHealth - 34.0;
+            gHitCooldown[i] = 1;
+            SetTimerEx("ClearHitCooldown", 700, false, "i", i);
+            printf(LOG_TAG "server hit: player=%d vehicle=%d npc=%d health %.0f -> %.0f", playerid, vehicleid, i,
+                oldHealth, health);
+            if (health <= 0.0)
+            {
+                NPC_Kill(gNpcs[i], playerid, WEAPON_VEHICLE);
+                GameTextForAll("Server: NPC hit by vehicle and died", 3000, 3);
+                SendClientMessageToAll(0xFFD700FF, "Server: vehicle hit killed the NPC.");
+            }
+            else
+            {
+                NPC_SetHealth(gNpcs[i], health);
+                GameTextForAll("Server: NPC hit by vehicle", 2000, 3);
+            }
+        }
+    }
+    return 1;
+}
+
+forward ClearHitCooldown(i);
+public ClearHitCooldown(i)
+{
+    gHitCooldown[i] = 0;
+    return 1;
+}
+
+public OnNPCDeath(npcid, killerid, reason)
+{
+    new idx = -1;
+    for (new i = 0; i < 3; i++)
+    {
+        if (gNpcs[i] == npcid)
+            idx = i;
+    }
+    printf(LOG_TAG "OnNPCDeath: npc=%d idx=%d killer=%d reason=%d", npcid, idx, killerid, reason);
+    return 1;
+}
+
+forward TargetTimer();
+public TargetTimer()
+{
+    if (gNpcs[TARGET_NPC] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[TARGET_NPC]) || !gNpcSpawned[TARGET_NPC])
+        return 1;
+    if (NPC_IsDead(gNpcs[TARGET_NPC]))
+    {
+        NPC_Spawn(gNpcs[TARGET_NPC]);
+        gNpcSpawned[TARGET_NPC] = 1;
+        NPC_SetPos(gNpcs[TARGET_NPC], -1296.0, 2510.0, 87.05);
+        NPC_SetSkin(gNpcs[TARGET_NPC], 29);
+        NPC_SetHealth(gNpcs[TARGET_NPC], 100.0);
+        printf(LOG_TAG "target NPC respawned by server");
+    }
+    return 1;
+}
+
+public OnPlayerConnect(playerid)
+{
+    SendClientMessage(playerid, 0xFFD700FF, "NPC car test: the server drives a car with an NPC.");
+    SendClientMessage(playerid, 0xFFFFFFFF, "Drive a vehicle into a standing NPC. The server applies the damage.");
+    return 1;
+}
+
+public OnPlayerRequestClass(playerid, classid)
+{
+    SetSpawnInfo(playerid, 0, 0, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2], gSpawnPos[3],
+        WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
+    SetPlayerPos(playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
+    SetPlayerFacingAngle(playerid, gSpawnPos[3]);
+    SetPlayerCameraPos(playerid, gSpawnPos[0] + 6.0, gSpawnPos[1] + 6.0, gSpawnPos[2] + 4.0);
+    SetPlayerCameraLookAt(playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
+    return 1;
+}
+
+public OnPlayerSpawn(playerid)
+{
+    SetPlayerPos(playerid, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2]);
+    SetPlayerFacingAngle(playerid, gSpawnPos[3]);
+    SetPlayerHealth(playerid, 100.0);
+    SetCameraBehindPlayer(playerid);
+    SendClientMessage(playerid, 0xFFFFFFFF, "Spawned. Use /nearest to get the coordinates of the target NPC.");
+    return 1;
+}
+
+public OnPlayerStateChange(playerid, PLAYER_STATE:newstate, PLAYER_STATE:oldstate)
+{
+    printf(LOG_TAG "state change: player=%d %d -> %d", playerid, _:oldstate, _:newstate);
+    return 1;
+}
+
+public OnPlayerCommandText(playerid, cmdtext[])
+{
+    if (strcmp(cmdtext, "/help", true) == 0)
+    {
+        SendClientMessage(playerid, 0xFFFFFFFF, "NPC car test. Enter a car and hit a standing NPC.");
+        SendClientMessage(playerid, 0xFFFFFFFF, "/nearest = target NPC position");
+        return 1;
+    }
+    if (strcmp(cmdtext, "/nearest", true) == 0)
+    {
+        if (gNpcs[TARGET_NPC] != INVALID_NPC_ID && NPC_IsValid(gNpcs[TARGET_NPC]))
+        {
+            new Float:x, Float:y, Float:z;
+            NPC_GetPos(gNpcs[TARGET_NPC], x, y, z);
+            SendClientMessage(playerid, 0xFFD700FF, "Target NPC at %.2f, %.2f, %.2f health %.0f", x, y, z,
+                NPC_GetHealth(gNpcs[TARGET_NPC]));
+        }
+        return 1;
+    }
+    return 0;
+}
