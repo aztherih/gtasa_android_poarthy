@@ -712,10 +712,11 @@ bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char
     return sent;
 }
 
-void SampClient::PushChat(int playerId, const char* text)
+void SampClient::PushChat(int playerId, const char* text, unsigned int colour)
 {
     SampChatLine line;
     line.playerId = playerId;
+    line.colour = colour | 0xFFu;
     snprintf(line.text, sizeof(line.text), "%s", text ? text : "");
     chatCount_++;
     Log("chat: %s '%s'", playerId < 0 ? "server" : "player", line.text);
@@ -835,7 +836,7 @@ void SampClient::HandleSendClientMessage(RPCParameters* params)
     if (len > 0 && !bs.Read(text, (int)len))
         return;
     text[len] = 0;
-    PushChat(-1, text);
+    PushChat(-1, text, colour);
 }
 
 void SampClient::HandleChat(RPCParameters* params)

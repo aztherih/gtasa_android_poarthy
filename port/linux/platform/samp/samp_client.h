@@ -26,6 +26,7 @@ enum SampState
 struct SampChatLine
 {
     int playerId;  // -1 for server messages
+    unsigned int colour;  // SA-MP colour, 0xRRGGBBAA
     char text[257];
 };
 
@@ -562,7 +563,7 @@ private:
     void HandleVehicleSyncPacket(RakNet::BitStream& bs);
     void HandleEnterVehiclePacket(RakNet::BitStream& bs);
     void SendClientJoin(uint32_t challenge);
-    void PushChat(int playerId, const char* text);
+    void PushChat(int playerId, const char* text, unsigned int colour = 0xFFFFFFFFu);
     void Fail(const char* reason);
     void ResetWorldState();
     unsigned int Now() const;

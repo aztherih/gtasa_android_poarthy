@@ -26,6 +26,7 @@ pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 struct PendingChat
 {
     int playerId;
+    unsigned int colour;
     char text[257];
 };
 
@@ -99,6 +100,7 @@ void OnChatLine(void* user, const SampChatLine* line)
     }
     int index = (g_pendingRead + g_pendingCount) % PENDING_MAX;
     g_pending[index].playerId = line->playerId;
+    g_pending[index].colour = line->colour;
     snprintf(g_pending[index].text, sizeof(g_pending[index].text), "%s", line->text);
     g_pendingCount++;
 }
@@ -228,10 +230,12 @@ int PortSampPopChat(char* out, int outSize)
     g_pendingCount--;
     pthread_mutex_unlock(&g_mutex);
 
+    // Colour prefix: 8 hex digits of the SA-MP colour (0xRRGGBBAA) and a unit
+    // separator, then the visible line. The Android UI turns it into a span.
     if (line.playerId >= 0)
-        snprintf(out, (size_t)outSize, "[%d] %s", line.playerId, line.text);
+        snprintf(out, (size_t)outSize, "%08X%c[%d] %s", line.colour, '\x1f', line.playerId, line.text);
     else
-        snprintf(out, (size_t)outSize, "%s", line.text);
+        snprintf(out, (size_t)outSize, "%08X%c%s", line.colour, '\x1f', line.text);
     return 1;
 }
 

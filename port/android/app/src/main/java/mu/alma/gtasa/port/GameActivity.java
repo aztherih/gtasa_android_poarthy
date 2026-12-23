@@ -12,6 +12,9 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.os.Handler;
 import android.os.Looper;
 import android.app.AlertDialog;
@@ -180,9 +183,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 added = true;
             }
             if (added && sampChatView != null)
-                sampChatView.setText(sampHistory);
+                sampChatView.setText(formatChatHistory(sampHistory, 0));
             if (added && sampChatOverlay != null)
-                sampChatOverlay.setText(tailLines(sampHistory, 6));
+                sampChatOverlay.setText(formatChatHistory(sampHistory, 6));
             updateSampClassBar(phase);
             sampHandler.postDelayed(this, 250);
         }
@@ -336,9 +339,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             RelativeLayout.LayoutParams overlayParams = new RelativeLayout.LayoutParams(
                     (int) (360 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
             overlayParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
-            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
             overlayParams.leftMargin = (int) (8 * density);
-            overlayParams.bottomMargin = (int) (8 * density);
+            overlayParams.topMargin = (int) (32 * density);
             mLayout.addView(sampChatOverlay, overlayParams);
 
             sampClassBar = new LinearLayout(this);
@@ -422,16 +425,70 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         Diagnostics.logEvent(this, "game", "onCreate end");
     }
 
-    private static String tailLines(StringBuilder history, int maxLines) {
-        String[] lines = history.toString().split("\n");
-        int start = Math.max(0, lines.length - maxLines);
-        StringBuilder out = new StringBuilder();
-        for (int i = start; i < lines.length; i++) {
-            if (i > start)
-                out.append('\n');
-            out.append(lines[i]);
+    private static final char CHAT_SEP = '\u001f';
+
+    // Each chat line from native code starts with 8 hex digits of the SA-MP
+    // colour and a separator. The text can also contain {RRGGBB} codes.
+    private static void appendColoredChatLine(SpannableStringBuilder out, String raw) {
+        int color = 0xFFFFFFFF;
+        String body = raw;
+        if (raw.length() > 8 && raw.charAt(8) == CHAT_SEP) {
+            try {
+                long c = Long.parseLong(raw.substring(0, 8), 16);
+                int r = (int) ((c >> 24) & 0xFF);
+                int g = (int) ((c >> 16) & 0xFF);
+                int b = (int) ((c >> 8) & 0xFF);
+                int a = (int) (c & 0xFF);
+                if (a == 0)
+                    a = 0xFF;
+                color = (a << 24) | (r << 16) | (g << 8) | b;
+                body = raw.substring(9);
+            } catch (NumberFormatException ignored) {
+            }
         }
-        return out.toString();
+        int current = color;
+        int segStart = out.length();
+        int i = 0;
+        while (i < body.length()) {
+            if (body.charAt(i) == '{' && i + 7 < body.length() && body.charAt(i + 7) == '}') {
+                boolean hex = true;
+                for (int k = 1; k < 7; k++) {
+                    char ch = body.charAt(i + k);
+                    if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+                        hex = false;
+                        break;
+                    }
+                }
+                if (hex) {
+                    if (out.length() > segStart)
+                        out.setSpan(new ForegroundColorSpan(current), segStart, out.length(),
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    current = 0xFF000000 | Integer.parseInt(body.substring(i + 1, i + 7), 16);
+                    i += 8;
+                    segStart = out.length();
+                    continue;
+                }
+            }
+            out.append(body.charAt(i));
+            i++;
+        }
+        if (out.length() > segStart)
+            out.setSpan(new ForegroundColorSpan(current), segStart, out.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private static CharSequence formatChatHistory(StringBuilder history, int maxLines) {
+        String[] lines = history.toString().split("\n");
+        int start = maxLines > 0 ? Math.max(0, lines.length - maxLines) : 0;
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        for (int i = start; i < lines.length; i++) {
+            if (lines[i].isEmpty())
+                continue;
+            if (out.length() > 0)
+                out.append('\n');
+            appendColoredChatLine(out, lines[i]);
+        }
+        return out;
     }
 
     private void updateSampClassBar(int phase) {
@@ -622,7 +679,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         sampChatView = new TextView(this);
         sampChatView.setTextSize(12);
         sampChatView.setTextColor(Color.WHITE);
-        sampChatView.setText(sampHistory);
+        sampChatView.setText(formatChatHistory(sampHistory, 0));
         ScrollView chatScroll = new ScrollView(this);
         chatScroll.addView(sampChatView);
         box.addView(chatScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
