@@ -149,7 +149,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     && !sampJoinPasswordReturned) {
                 sampJoinPasswordReturned = true;
                 boolean rejected = "SA-MP: server join password rejected".equals(status);
-                Toast.makeText(this, rejected
+                Toast.makeText(GameActivity.this, rejected
                         ? "Join password rejected. Fix it in the launcher. Clear it for open servers."
                         : "This server needs a join password. Enter it in the launcher.",
                         Toast.LENGTH_LONG).show();
