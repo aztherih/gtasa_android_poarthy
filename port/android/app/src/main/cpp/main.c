@@ -60,6 +60,9 @@ extern void PortMissionRetry(void);
 extern void PortMissionSkip(void);
 extern void PortMissionDismissPrompt(void);
 
+/* All native thread stacks appended to a file by the Java UI watchdog (hang_watchdog.cpp). */
+extern void PortHangDumpToFile(const char *why, const char *path);
+
 /* SA-MP client bridge (port/linux/platform/samp/samp_bridge.cpp). */
 #include "samp_bridge.h"
 extern void PortSampInit(const char *userDir);
@@ -82,6 +85,19 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIE
     (void)env;
     (void)clazz;
     PortAndroidActivityPaused(paused ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_Diagnostics_nativeDumpThreads(JNIEnv *env, jclass clazz, jstring why,
+                                                                             jstring path)
+{
+    (void)clazz;
+    const char *whyChars = why ? (*env)->GetStringUTFChars(env, why, NULL) : NULL;
+    const char *pathChars = path ? (*env)->GetStringUTFChars(env, path, NULL) : NULL;
+    PortHangDumpToFile(whyChars ? whyChars : "UI thread stall", pathChars ? pathChars : "");
+    if (whyChars)
+        (*env)->ReleaseStringUTFChars(env, why, whyChars);
+    if (pathChars)
+        (*env)->ReleaseStringUTFChars(env, path, pathChars);
 }
 
 JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeFrameRate(JNIEnv *env, jclass clazz)

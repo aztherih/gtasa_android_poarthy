@@ -69,6 +69,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private EditText sampMessageView;
     private boolean sampJoinPasswordReturned;
     private boolean sampPolling;
+    private String sampLastLoggedStatus = "";
     private AlertDialog sampLogDialog;
     private TextView sampLogView;
     private boolean sampLogPolling;
@@ -142,6 +143,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 return;
             int phase = nativeSampGetPhase();
             String status = nativeSampGetStatus();
+            if (status != null && !status.equals(sampLastLoggedStatus)) {
+                sampLastLoggedStatus = status;
+                Diagnostics.logEvent(GameActivity.this, "samp-poll", "phase=" + phase + " status=" + status);
+            }
             if (sampStatusView != null)
                 sampStatusView.setText(status);
             if (("SA-MP: server join password required".equals(status)
@@ -149,11 +154,14 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     && !sampJoinPasswordReturned) {
                 sampJoinPasswordReturned = true;
                 boolean rejected = "SA-MP: server join password rejected".equals(status);
+                Diagnostics.logEvent(GameActivity.this, "samp-poll", "join-password error status=" + status
+                        + " -> finish()");
                 Toast.makeText(GameActivity.this, rejected
                         ? "Join password rejected. Fix it in the launcher. Clear it for open servers."
                         : "This server needs a join password. Enter it in the launcher.",
                         Toast.LENGTH_LONG).show();
                 finish();
+                Diagnostics.logEvent(GameActivity.this, "samp-poll", "finish() returned");
             }
             if (sampStatusBadge != null) {
                 String badge = phase == 0 ? "SA-MP: offline"
@@ -215,6 +223,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        Diagnostics.startWatchdog(this);
+        Diagnostics.logEvent(this, "game", "onCreate begin");
         super.onCreate(savedInstanceState);
         CrashReporter.install(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -402,10 +412,16 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             final int port = getIntent().getIntExtra("samp_port", 7777);
             if (host != null && nick != null && !host.isEmpty() && !nick.isEmpty()) {
                 sampAutoConnected = true;
-                sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick, password), 2000);
+                Diagnostics.logEvent(this, "samp", "connect scheduled host=" + host + " port=" + port
+                        + " nick=" + nick + " joinPassword=" + (password.isEmpty() ? "none" : "set"));
+                sampHandler.postDelayed(() -> {
+                    Diagnostics.logEvent(this, "samp", "nativeSampConnect");
+                    nativeSampConnect(host, port, nick, password);
+                }, 2000);
             }
         }
         startSampPolling();
+        Diagnostics.logEvent(this, "game", "onCreate end");
     }
 
     private static String tailLines(StringBuilder history, int maxLines) {
@@ -1146,6 +1162,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     @Override
     protected void onPause() {
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onPause begin finishing=" + isFinishing());
         resumed = false;
         stopSampPolling();
         stopSampLogPolling();
@@ -1157,12 +1174,22 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         // the GL context here, and takes the new surface back in onResume. A context
         // still bound to the destroyed surface is what made the game come back black.
         nativeSetPaused(true);
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onPause nativeSetPaused(true) returned");
         fpsHandler.removeCallbacks(fpsTick);
         super.onPause();
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onPause end");
+    }
+
+    @Override
+    protected void onStop() {
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onStop begin");
+        super.onStop();
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onStop end");
     }
 
     @Override
     protected void onResume() {
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onResume begin");
         super.onResume();
         resumed = true;
         nativeSetPaused(false);
@@ -1177,13 +1204,17 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             fpsHandler.removeCallbacks(fpsTick);
             fpsHandler.postDelayed(fpsTick, 1000);
         }
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onResume end");
     }
 
     @Override
     protected void onDestroy() {
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onDestroy begin");
         stopGyro();
         fpsHandler.removeCallbacks(fpsTick);
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onDestroy before super.onDestroy()");
         super.onDestroy();
+        Diagnostics.logEvent(this, "lifecycle", "GameActivity.onDestroy end");
     }
 
     /**

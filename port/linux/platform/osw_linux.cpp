@@ -133,6 +133,50 @@ static void SampSyncLog(const char *message)
     PortSampAppendLog(message);
 }
 
+// Per-packet remote vehicle trace for comparing the server sync data with the
+// pose the game actually applies. Written to <user>/veh_trace.log with a wall
+// clock time, so it can be compared with the server log and the video.
+static void SampVehTrace(const char *line)
+{
+    const char *userDir = getenv("GTASA_USER_DIR");
+    if (!userDir || !*userDir)
+        return;
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/veh_trace.log", userDir);
+    static FILE *file = NULL;
+    static int fileSize = 0;
+    if (file == NULL)
+    {
+        file = fopen(path, "a");
+        if (file != NULL)
+        {
+            fseek(file, 0, SEEK_END);
+            fileSize = (int)ftell(file);
+        }
+    }
+    if (file == NULL)
+        return;
+    if (fileSize > 4 * 1024 * 1024)
+    {
+        fclose(file);
+        char old[1260];
+        snprintf(old, sizeof(old), "%s/veh_trace.prev.log", userDir);
+        remove(old);
+        rename(path, old);
+        file = fopen(path, "a");
+        fileSize = 0;
+        if (file == NULL)
+            return;
+    }
+    struct timespec wall;
+    clock_gettime(CLOCK_REALTIME, &wall);
+    unsigned long long wallMs = (unsigned long long)wall.tv_sec * 1000ULL + (unsigned long long)(wall.tv_nsec / 1000000L);
+    int written = fprintf(file, "%llu %s\n", wallMs, line);
+    fflush(file);
+    if (written > 0)
+        fileSize += written;
+}
+
 // Last SA-MP state seen by the frame loop, kept for the crash report. The crash
 // handler reads these without locks (the SA-MP bridge lock must not be taken
 // from a signal handler).
@@ -430,6 +474,7 @@ static unsigned long long sampVehicleLastDebugMs[SAMP_MAX_VEHICLES];
 static float sampVehicleDebugRate[SAMP_MAX_VEHICLES];
 static unsigned int sampVehicleDebugCount[SAMP_MAX_VEHICLES];
 static unsigned long long sampVehicleDebugWindowMs[SAMP_MAX_VEHICLES];
+static unsigned long long sampVehicleTraceNextMs[SAMP_MAX_VEHICLES];
 static unsigned int sampLocalHealthSerial = 0;
 static unsigned int sampLocalArmourSerial = 0;
 static unsigned int sampLocalWeaponSerial = 0;
@@ -629,6 +674,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
                      i, info.model, info.pos[0], info.pos[1], info.pos[2], info.angle, info.vel[0], info.vel[1],
                      info.vel[2]);
             SampSyncLog(line);
+            SampVehTrace(line);
         }
         else
         {
@@ -645,6 +691,8 @@ static void SampTickRemoteVehicles(unsigned long long now)
             }
         }
 
+        const char *traceSnap = "none";
+        float traceSpeedReq = 0.0f;
         bool newSync = info.syncSerial != sampVehicleSyncSerial[i];
         if (newSync)
         {
@@ -661,6 +709,17 @@ static void SampTickRemoteVehicles(unsigned long long now)
                 sampVehicleTargetVel[i][k] = info.vel[k];
             }
             sampVehicleAngle[i] = info.angle;
+            {
+                char line[520];
+                snprintf(line, sizeof(line),
+                         "veh-recv t=%llu id=%d model=%d sync=%u count=%u pos=(%.4f,%.4f,%.4f) "
+                         "rot=(%.4f,%.4f,%.4f,%.4f) angle=%.2f vel=(%.4f,%.4f,%.4f) keys=%u lr=%u ud=%u serial=%u",
+                         now, i, info.model, info.syncSerial, info.syncCount, info.pos[0], info.pos[1], info.pos[2],
+                         info.rot[0], info.rot[1], info.rot[2], info.rot[3], info.angle, info.vel[0], info.vel[1],
+                         info.vel[2], (unsigned)info.keys, (unsigned)info.leftRight, (unsigned)info.upDown,
+                         info.serial);
+                SampVehTrace(line);
+            }
             if (now > sampVehicleDebugWindowMs[i])
             {
                 unsigned int packets = info.syncCount - sampVehicleDebugCount[i];
@@ -671,6 +730,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
             }
             if (!first && jump > 10.0f)
             {
+                traceSnap = "jump";
                 SampSnapRemoteVehicle(vehicle, info.pos[0], info.pos[1], info.pos[2], info.angle);
                 char line[224];
                 snprintf(line, sizeof(line), "remote vehicle id=%d teleport jump=%.2f to %.2f,%.2f,%.2f", i, jump,
@@ -703,6 +763,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
         bool offGround = fabsf(localPos.z - tgtZ) > 6.0f;
         if (errH > 12.0f || flipped || offGround)
         {
+            traceSnap = errH > 12.0f ? "errH" : flipped ? "flipped" : "offGround";
             // Server teleport or local physics lost the vehicle: put it back
             // on the road at the server position and heading.
             SampSnapRemoteVehicle(vehicle, tgtX, tgtY, tgtZ, sampVehicleAngle[i]);
@@ -725,6 +786,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
             float vx = sampVehicleTargetVel[i][0] + corrX;
             float vy = sampVehicleTargetVel[i][1] + corrY;
             float speed = sqrtf(vx * vx + vy * vy);
+            traceSpeedReq = speed;
             if (speed > 1.5f)
             {
                 vx *= 1.5f / speed;
@@ -760,6 +822,25 @@ static void SampTickRemoteVehicles(unsigned long long now)
         vehicle->SetGasPedal(0.0f);
         vehicle->SetBrakePedal(0.0f);
         vehicle->SetIsHandbrakeOn(false);
+
+        if (newSync || now >= sampVehicleTraceNextMs[i])
+        {
+            sampVehicleTraceNextMs[i] = now + 100;
+            CVector appliedPos = vehicle->GetPosition();
+            CVector appliedVel = vehicle->GetMoveSpeed();
+            float appliedHeading = vehicle->GetHeading();
+            char line[680];
+            snprintf(line, sizeof(line),
+                     "veh-apply t=%llu id=%d snap=%s tgt=(%.4f,%.4f,%.4f) tgtHdg=%.2f localPos=(%.4f,%.4f,%.4f) "
+                     "localHdg=%.2f hdgDiff=%.4f yawRate=%.4f steer=%.4f srvVel=(%.4f,%.4f,%.4f) "
+                     "speedReq=%.4f setVel=(%.4f,%.4f,%.4f) localVel=(%.4f,%.4f,%.4f) keys=%u sync=%u",
+                     now, i, traceSnap, tgtX, tgtY, tgtZ, sampVehicleAngle[i], appliedPos.x, appliedPos.y, appliedPos.z,
+                     appliedHeading / degToRad, diff, yawRate, steer, sampVehicleTargetVel[i][0],
+                     sampVehicleTargetVel[i][1], sampVehicleTargetVel[i][2], traceSpeedReq, vehicle->GetMoveSpeed().x,
+                     vehicle->GetMoveSpeed().y, vehicle->GetMoveSpeed().z, appliedVel.x, appliedVel.y, appliedVel.z,
+                     (unsigned)info.keys, info.syncCount);
+            SampVehTrace(line);
+        }
 
         if (now - sampVehicleLastDebugMs[i] >= 1000)
         {

@@ -231,8 +231,14 @@ unsigned int GraphicsThread(void *data)
             // on the way back.
             OS_ThreadUnmakeCurrent();
             __atomic_store_n(&AndroidPausedAck, 1, __ATOMIC_SEQ_CST);
-            while (IsAndroidPaused)
+            // The activity can finish while paused (for example after a join
+            // password rejection): PortRendererClose sets KillGraphicsThread and
+            // joins this thread. Leave the paused wait then, or shutdown blocks
+            // the UI thread in the join and Android shows an ANR dialog.
+            while (IsAndroidPaused && !KillGraphicsThread)
                 OS_ThreadSleep(10000);
+            if (KillGraphicsThread)
+                break;
 #if defined(__ANDROID__)
             // The surface is recreated after the activity resumes, and a surfaceless
             // context can still be made current: bind only when both the context and the

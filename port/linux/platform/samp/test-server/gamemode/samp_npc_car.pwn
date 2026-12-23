@@ -40,6 +40,8 @@ public OnGameModeInit()
 
     SetTimer("NpcCarTick", 1000, true);
     SetTimer("TargetTimer", 2000, true);
+    // Server-side truth for the client vehicle trace: same data the NPC sends.
+    SetTimer("NpcCarLog", 100, true);
     printf(LOG_TAG "OnGameModeInit: done (vehicles=1 npcs=3)");
     return 1;
 }
@@ -118,13 +120,32 @@ public NpcCarTick()
     if (gCarNpcForward)
     {
         gCarNpcForward = 0;
+        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1290.0, 2520.0, 87.05, gCarNpcForward);
         NPC_Move(gNpcs[CAR_NPC], -1290.0, 2520.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
     }
     else
     {
         gCarNpcForward = 1;
+        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1290.0, 2504.0, 87.05, gCarNpcForward);
         NPC_Move(gNpcs[CAR_NPC], -1290.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
     }
+    return 1;
+}
+
+forward NpcCarLog();
+public NpcCarLog()
+{
+    if (gCar == INVALID_VEHICLE_ID)
+        return 1;
+    new Float:x, Float:y, Float:z, Float:ang, Float:vx, Float:vy, Float:vz;
+    GetVehiclePos(gCar, x, y, z);
+    GetVehicleZAngle(gCar, ang);
+    GetVehicleVelocity(gCar, vx, vy, vz);
+    new moving = 0;
+    if (gNpcs[CAR_NPC] != INVALID_NPC_ID && NPC_IsValid(gNpcs[CAR_NPC]))
+        moving = NPC_IsMoving(gNpcs[CAR_NPC]) ? 1 : 0;
+    printf(LOG_TAG "npc-car pos=%.3f,%.3f,%.3f angle=%.2f vel=%.4f,%.4f,%.4f moving=%d forward=%d",
+        x, y, z, ang, vx, vy, vz, moving, gCarNpcForward);
     return 1;
 }
 

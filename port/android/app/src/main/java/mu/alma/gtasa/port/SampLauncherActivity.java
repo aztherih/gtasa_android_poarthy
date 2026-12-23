@@ -63,11 +63,15 @@ public class SampLauncherActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
         buildUi();
+        Diagnostics.startWatchdog(this);
+        Diagnostics.capturePreviousExitInfo(this);
+        Diagnostics.logEvent(this, "launcher", "onCreate");
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        Diagnostics.logEvent(this, "launcher", "onResume");
         refreshState();
     }
 
@@ -436,6 +440,8 @@ public class SampLauncherActivity extends Activity {
         }
         if (port <= 0 || port > 65535)
             port = 7777;
+        Diagnostics.logEvent(this, "launcher", "play host=" + host + " port=" + port + " nick=" + nick
+                + " joinPassword=" + (password.isEmpty() ? "none" : "set"));
         if (!writeLauncherConf())
             return;
         prefs.edit()
@@ -451,5 +457,6 @@ public class SampLauncherActivity extends Activity {
         intent.putExtra("samp_nick", nick);
         intent.putExtra("samp_password", password);
         startActivity(intent);
+        Diagnostics.logEvent(this, "launcher", "GameActivity started");
     }
 }

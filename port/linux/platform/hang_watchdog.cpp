@@ -355,7 +355,7 @@ double SecondsSince(unsigned long long then)
     return now > then ? (now - then) / 1e9 : 0.0;
 }
 
-void Report(const char *why)
+void ReportTo(const char *why, const char *filePath)
 {
     LoadSymbols();
     char *text = NULL;
@@ -463,6 +463,16 @@ void Report(const char *why)
 
     if (write(2, text, length) < 0) {
     }
+    if (filePath && *filePath) {
+        FILE *file = fopen(filePath, "a");
+        if (file) {
+            fprintf(file, "\n---- native thread stacks (%s) ----\n", why ? why : "");
+            fwrite(text, 1, length, file);
+            fclose(file);
+        }
+        free(text);
+        return;
+    }
     char name[64];
     strftime(name, sizeof(name), "/hang-%Y%m%d-%H%M%S.txt", &local);
     std::string path = std::string(PortUserDirectory()) + name;
@@ -473,6 +483,11 @@ void Report(const char *why)
         fprintf(stderr, "hang watchdog: the report is in %s\n", path.c_str());
     }
     free(text);
+}
+
+void Report(const char *why)
+{
+    ReportTo(why, NULL);
 }
 
 void *WatchdogMain(void *)
@@ -606,3 +621,13 @@ void PortDescribeAddress(const void *address, char *text, unsigned size) { snpri
 void PortWaitNote(const char *, const void *) {}
 
 #endif
+
+extern "C" void PortHangDumpToFile(const char *why, const char *path)
+{
+#if defined(__linux__)
+    ReportTo(why, path);
+#else
+    (void)why;
+    (void)path;
+#endif
+}
