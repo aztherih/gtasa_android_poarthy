@@ -116,12 +116,14 @@ public class SampLauncherActivity extends Activity {
         nickView = edit(prefs.getString(LauncherSettings.KEY_SAMP_NICK, "Player"), "Nickname", false);
         root.addView(nickView);
 
-        root.addView(label("Server join password (optional)"));
-        passwordView = edit(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""), "Join password", false);
+        root.addView(label("Server join password (optional, leave empty for open servers)"));
+        // Not saved: a password kept from an earlier server would be sent to the
+        // next server too, and an open server rejects a join password.
+        passwordView = edit("", "Leave empty for open servers", false);
         passwordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(passwordView);
         TextView joinNote = new TextView(this);
-        joinNote.setText("Only for servers with a join password. Not the in-game login password.");
+        joinNote.setText("Only for a server that has a join password before you connect. This is not the in-game login dialog password (for example, the test server asks for 'test' after you join).");
         joinNote.setTextColor(0xFF9CC4E4);
         joinNote.setTextSize(11);
         joinNote.setPadding(0, (int) (2 * density), 0, 0);
@@ -449,7 +451,7 @@ public class SampLauncherActivity extends Activity {
                 .putString(LauncherSettings.KEY_SAMP_HOST, host)
                 .putInt(LauncherSettings.KEY_SAMP_PORT, port)
                 .putString(LauncherSettings.KEY_SAMP_NICK, nick)
-                .putString(LauncherSettings.KEY_SAMP_PASSWORD, password)
+                .remove(LauncherSettings.KEY_SAMP_PASSWORD)
                 .apply();
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra("samp_host", host);

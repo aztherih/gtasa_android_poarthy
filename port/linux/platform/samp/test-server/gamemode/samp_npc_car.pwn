@@ -9,12 +9,15 @@
 #define CAR_NPC 0
 #define TARGET_NPC 1
 
-new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 355.0};
+// Face south toward the open sand: the old lane at x=-1290 crossed the stone
+// wall north of y=2514, so the car and the walker now use open sand south of it.
+new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 180.0};
 
 new gCar;
 new gNpcs[3];
 new gNpcSpawned[3];
 new gCarNpcForward = 1;
+new gWalkNpcForward = 1;
 new gTargetHealth = 100;
 new gHitCooldown[3];
 
@@ -25,7 +28,7 @@ public OnGameModeInit()
     AddPlayerClass(0, gSpawnPos[0], gSpawnPos[1], gSpawnPos[2], gSpawnPos[3],
         WEAPON_FIST, 0, WEAPON_FIST, 0, WEAPON_FIST, 0);
 
-    gCar = AddStaticVehicleEx(411, -1290.0, 2521.0, 87.05, 0.0, 126, 126, -1);
+    gCar = AddStaticVehicleEx(411, -1280.0, 2512.0, 87.05, 180.0, 126, 126, -1);
     printf(LOG_TAG "vehicle created: %d", gCar);
 
     gNpcs[CAR_NPC] = NPC_Create("CarDriver");
@@ -39,6 +42,7 @@ public OnGameModeInit()
         printf(LOG_TAG "NPC walker created: %d", gNpcs[2]);
 
     SetTimer("NpcCarTick", 1000, true);
+    SetTimer("NpcWalkTick", 500, true);
     SetTimer("TargetTimer", 2000, true);
     // Server-side truth for the client vehicle trace: same data the NPC sends.
     SetTimer("NpcCarLog", 100, true);
@@ -68,11 +72,11 @@ forward SpawnTestNpc(npcid);
 public SpawnTestNpc(npcid)
 {
     if (npcid == gNpcs[CAR_NPC])
-        NPC_SetPos(npcid, -1290.0, 2521.0, 87.05);
+        NPC_SetPos(npcid, -1280.0, 2512.0, 87.05);
     else if (npcid == gNpcs[TARGET_NPC])
         NPC_SetPos(npcid, -1296.0, 2510.0, 87.05);
     else
-        NPC_SetPos(npcid, -1284.0, 2510.0, 87.05);
+        NPC_SetPos(npcid, -1286.0, 2504.0, 87.05);
     NPC_SetFacingAngle(npcid, 0.0);
     NPC_Spawn(npcid);
     return 1;
@@ -88,7 +92,7 @@ public OnNPCSpawn(npcid)
         if (gCar != INVALID_VEHICLE_ID)
         {
             NPC_PutInVehicle(npcid, gCar, 0);
-            NPC_Move(npcid, -1290.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+            NPC_Move(npcid, -1280.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
             printf(LOG_TAG "car NPC %d put in vehicle %d and told to drive", npcid, gCar);
         }
     }
@@ -105,7 +109,7 @@ public OnNPCSpawn(npcid)
         gNpcSpawned[2] = 1;
         NPC_SetSkin(npcid, 7);
         SetPlayerColor(npcid, 0xFF6347FF);
-        NPC_Move(npcid, -1284.0, 2518.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+        NPC_Move(npcid, -1286.0, 2512.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
     }
     return 1;
 }
@@ -120,14 +124,39 @@ public NpcCarTick()
     if (gCarNpcForward)
     {
         gCarNpcForward = 0;
-        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1290.0, 2520.0, 87.05, gCarNpcForward);
-        NPC_Move(gNpcs[CAR_NPC], -1290.0, 2520.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1280.0, 2512.0, 87.05, gCarNpcForward);
+        NPC_Move(gNpcs[CAR_NPC], -1280.0, 2512.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
     }
     else
     {
         gCarNpcForward = 1;
-        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1290.0, 2504.0, 87.05, gCarNpcForward);
-        NPC_Move(gNpcs[CAR_NPC], -1290.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1280.0, 2504.0, 87.05, gCarNpcForward);
+        NPC_Move(gNpcs[CAR_NPC], -1280.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+    }
+    return 1;
+}
+
+// The walking NPC is the visible proof that on-foot NPC sync works. The old
+// gamemode moved it once and never sent it back, so it stood still after the
+// first walk.
+forward NpcWalkTick();
+public NpcWalkTick()
+{
+    if (gNpcs[2] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[2]) || !gNpcSpawned[2])
+        return 1;
+    if (NPC_IsMoving(gNpcs[2]))
+        return 1;
+    if (gWalkNpcForward)
+    {
+        gWalkNpcForward = 0;
+        printf(LOG_TAG "walk-npc route -> (%.1f,%.1f,%.1f) forward=%d", -1286.0, 2504.0, 87.05, gWalkNpcForward);
+        NPC_Move(gNpcs[2], -1286.0, 2504.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+    }
+    else
+    {
+        gWalkNpcForward = 1;
+        printf(LOG_TAG "walk-npc route -> (%.1f,%.1f,%.1f) forward=%d", -1286.0, 2512.0, 87.05, gWalkNpcForward);
+        NPC_Move(gNpcs[2], -1286.0, 2512.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
     }
     return 1;
 }

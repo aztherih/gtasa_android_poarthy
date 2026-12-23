@@ -32,6 +32,10 @@ OSThreadHandle GraphicsThreadHandle;
 OSSemaphore GraphicsFlushSemaphore;
 OSSemaphore GraphicsFinishSemaphore;
 bool KillGraphicsThread;
+// Set when the Android activity is finishing (not just paused). The game's thread
+// may already wait in Flush or Finish while the queue's thread is paused; the wait
+// must end at once or the UI thread's join in SDLActivity.onDestroy hangs (ANR).
+static bool finishingActivity;
 RenderQueue *renderQueue;
 // PC: the backend's caps and bone count, set by its rqInit (rq/es2/RQES2Misc.cpp's or rq/vulkan/RQVKDevice.cpp's), here
 // so the backends share them (were RQES2Misc.cpp's)
@@ -166,6 +170,11 @@ void RenderQueue::Flush()
 {
     if (multiThread)
     {
+        if (__atomic_load_n(&finishingActivity, __ATOMIC_SEQ_CST))
+        {
+            Reset();
+            return;
+        }
         unsigned long long start = rateTrace ? RQ_Nanoseconds() : 0;
         // PC: seen by the queue's thread before it sleeps, or it's woken (#4654)
         __atomic_store_n(&flushQueue, true, __ATOMIC_SEQ_CST);
@@ -188,6 +197,11 @@ void RenderQueue::Finish()
 {
     if (multiThread)
     {
+        if (__atomic_load_n(&finishingActivity, __ATOMIC_SEQ_CST))
+        {
+            Reset();
+            return;
+        }
         unsigned long long start = rateTrace ? RQ_Nanoseconds() : 0;
         // PC: seen by the queue's thread before it sleeps, or it's woken (#4654)
         __atomic_store_n(&finishQueue, true, __ATOMIC_SEQ_CST);
@@ -306,8 +320,22 @@ unsigned int GraphicsThread(void *data)
     return 0;
 }
 
+// The Android activity is finishing: release a game-thread wait that is already
+// blocked on the queue's thread, and make later Flush/Finish calls return
+// without waiting (the queue's thread is paused and cannot answer them).
+extern "C" void PortRenderQueueSetFinishing(void)
+{
+    __atomic_store_n(&finishingActivity, true, __ATOMIC_SEQ_CST);
+    if (GraphicsFlushSemaphore)
+        OS_SemaphorePost(GraphicsFlushSemaphore);
+    if (GraphicsFinishSemaphore)
+        OS_SemaphorePost(GraphicsFinishSemaphore);
+}
+
 void RenderQueue::Initialize()
 {
+    // A new game instance in the same process: clear the previous finish state.
+    __atomic_store_n(&finishingActivity, false, __ATOMIC_SEQ_CST);
     renderQueue = new RenderQueue();
     rateTrace = getenv("GTASA_PORT_RATE") != NULL;
     if (renderQueue->multiThread)
@@ -328,6 +356,8 @@ void RenderQueue::Kill()
         OS_ThreadWait(GraphicsThreadHandle);
         OS_ThreadClose(GraphicsThreadHandle);
         GraphicsThreadHandle = NULL;
+        GraphicsFlushSemaphore = NULL;
+        GraphicsFinishSemaphore = NULL;
     }
     delete renderQueue;
 }

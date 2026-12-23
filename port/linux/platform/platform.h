@@ -53,6 +53,9 @@ void PortHangWaitForUser(bool waiting);
 // A dump of all thread stacks and waits appended to `path`, for the Android UI (Java)
 // watchdog: it catches the UI thread blocked where the game loop's watchdog cannot.
 extern "C" void PortHangDumpToFile(const char *why, const char *path);
+// The Android activity is finishing: unblock a game thread waiting in the render
+// queue's Flush or Finish, so onDestroy's join of SDLThread can return (ANR fix).
+extern "C" void PortRenderQueueSetFinishing(void);
 // What the calling thread is about to wait on, for the report (a constant string; `object` the semaphore, mutex or
 // channel), and NULL once the wait is over
 void PortWaitNote(const char *what, const void *object = 0);

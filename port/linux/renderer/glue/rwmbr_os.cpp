@@ -583,6 +583,8 @@ bool PortRendererOpen()
 // defined in rq/RenderQueue.cpp
 extern bool KillGraphicsThread;
 extern OSThreadHandle GraphicsThreadHandle;
+extern OSSemaphore GraphicsFlushSemaphore;
+extern OSSemaphore GraphicsFinishSemaphore;
 
 // RwEngineClose (_rwOpenGLClose): the render queue's thread runs what's queued and stops, and what RenderWare queues
 // from then on runs on this thread, which takes the GL context. Android's never stops while RenderWare closes (its OS
@@ -599,6 +601,8 @@ void PortRendererClose()
     OS_ThreadWait(GraphicsThreadHandle);
     OS_ThreadClose(GraphicsThreadHandle);
     GraphicsThreadHandle = NULL;
+    GraphicsFlushSemaphore = NULL;
+    GraphicsFinishSemaphore = NULL;
     renderQueue->multiThread = false;
     OS_ThreadMakeCurrent();
 }

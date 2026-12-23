@@ -63,6 +63,9 @@ extern void PortMissionDismissPrompt(void);
 /* All native thread stacks appended to a file by the Java UI watchdog (hang_watchdog.cpp). */
 extern void PortHangDumpToFile(const char *why, const char *path);
 
+/* Unblock the game thread's render queue wait when the activity finishes (rq/RenderQueue.cpp). */
+extern void PortRenderQueueSetFinishing(void);
+
 /* SA-MP client bridge (port/linux/platform/samp/samp_bridge.cpp). */
 #include "samp_bridge.h"
 extern void PortSampInit(const char *userDir);
@@ -85,6 +88,13 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIE
     (void)env;
     (void)clazz;
     PortAndroidActivityPaused(paused ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetFinishing(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    PortRenderQueueSetFinishing();
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_Diagnostics_nativeDumpThreads(JNIEnv *env, jclass clazz, jstring why,

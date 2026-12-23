@@ -157,7 +157,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 Diagnostics.logEvent(GameActivity.this, "samp-poll", "join-password error status=" + status
                         + " -> finish()");
                 Toast.makeText(GameActivity.this, rejected
-                        ? "Join password rejected. Fix it in the launcher. Clear it for open servers."
+                        ? "Join password rejected. The launcher field is only for servers that require a join password. Leave it empty for open servers; the in-game login dialog asks for its own password."
                         : "This server needs a join password. Enter it in the launcher.",
                         Toast.LENGTH_LONG).show();
                 finish();
@@ -406,9 +406,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             final String host = getIntent().getStringExtra("samp_host");
             final String nick = getIntent().getStringExtra("samp_nick");
             String intentPassword = getIntent().getStringExtra("samp_password");
-            if (intentPassword == null)
-                intentPassword = prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, "");
-            final String password = intentPassword;
+            final String password = intentPassword != null ? intentPassword : "";
             final int port = getIntent().getIntExtra("samp_port", 7777);
             if (host != null && nick != null && !host.isEmpty() && !nick.isEmpty()) {
                 sampAutoConnected = true;
@@ -558,10 +556,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         box.addView(sampNickView);
 
         sampPasswordView = new EditText(this);
-        sampPasswordView.setHint("Join password (locked servers only)");
+        sampPasswordView.setHint("Join password (locked servers only; empty for open servers)");
         sampPasswordView.setSingleLine(true);
         sampPasswordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        sampPasswordView.setText(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""));
+        sampPasswordView.setText("");
         box.addView(sampPasswordView);
 
         sampStatusView = new TextView(this);
@@ -591,7 +589,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     .putString(LauncherSettings.KEY_SAMP_HOST, host)
                     .putInt(LauncherSettings.KEY_SAMP_PORT, port)
                     .putString(LauncherSettings.KEY_SAMP_NICK, nick)
-                    .putString(LauncherSettings.KEY_SAMP_PASSWORD, password)
+                    .remove(LauncherSettings.KEY_SAMP_PASSWORD)
                     .apply();
             nativeSampConnect(host, port, nick, password);
             sampStatusView.setText(nativeSampGetStatus());
@@ -1170,6 +1168,13 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         if (controls != null)
             controls.releaseAll();
         stopGyro();
+        // A finishing activity pauses and then destroys: tell the native side first,
+        // so a game thread already waiting on the paused render queue can be released
+        // before onDestroy joins SDLThread.
+        if (isFinishing()) {
+            Diagnostics.logEvent(this, "lifecycle", "GameActivity.onPause finishing -> nativeSetFinishing");
+            nativeSetFinishing();
+        }
         // Before Android destroys the window's surface: the render thread lets go of
         // the GL context here, and takes the new surface back in onResume. A context
         // still bound to the destroyed surface is what made the game come back black.
@@ -1212,6 +1217,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         Diagnostics.logEvent(this, "lifecycle", "GameActivity.onDestroy begin");
         stopGyro();
         fpsHandler.removeCallbacks(fpsTick);
+        // Also covers a destroy that did not come from finish() in onPause.
+        nativeSetFinishing();
         Diagnostics.logEvent(this, "lifecycle", "GameActivity.onDestroy before super.onDestroy()");
         super.onDestroy();
         Diagnostics.logEvent(this, "lifecycle", "GameActivity.onDestroy end");
@@ -1291,6 +1298,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     }
 
     private static native void nativeSetPaused(boolean paused);
+
+    private static native void nativeSetFinishing();
 
     private static native int nativeFrameRate();
 
