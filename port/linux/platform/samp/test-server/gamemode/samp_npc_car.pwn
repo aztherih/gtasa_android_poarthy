@@ -16,8 +16,22 @@ new const Float:gSpawnPos[4] = {-1291.6622, 2513.7566, 87.0500, 180.0};
 new gCar;
 new gNpcs[3];
 new gNpcSpawned[3];
-new gCarNpcForward = 1;
 new gWalkNpcForward = 1;
+
+// Closed oval on the open sand, inside the old safe lane (x=-1280,
+// y=2504..2512). The car drives around it without stopping at the corners, so
+// the client sees gradual turns instead of a 180 degree heading flip.
+new const Float:gCarLoop[8][3] = {
+    {-1277.0, 2500.5, 87.05},
+    {-1272.0, 2502.0, 87.05},
+    {-1270.0, 2505.5, 87.05},
+    {-1272.0, 2509.5, 87.05},
+    {-1277.0, 2511.0, 87.05},
+    {-1281.0, 2509.5, 87.05},
+    {-1282.5, 2505.5, 87.05},
+    {-1280.5, 2501.5, 87.05}
+};
+new gCarWaypoint = 0;
 new gTargetHealth = 100;
 new gHitCooldown[3];
 
@@ -41,7 +55,7 @@ public OnGameModeInit()
     if (gNpcs[2] != INVALID_NPC_ID)
         printf(LOG_TAG "NPC walker created: %d", gNpcs[2]);
 
-    SetTimer("NpcCarTick", 1000, true);
+    SetTimer("NpcCarTick", 250, true);
     SetTimer("NpcWalkTick", 500, true);
     SetTimer("TargetTimer", 2000, true);
     // Server-side truth for the client vehicle trace: same data the NPC sends.
@@ -92,8 +106,11 @@ public OnNPCSpawn(npcid)
         if (gCar != INVALID_VEHICLE_ID)
         {
             NPC_PutInVehicle(npcid, gCar, 0);
-            NPC_Move(npcid, -1280.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
-            printf(LOG_TAG "car NPC %d put in vehicle %d and told to drive", npcid, gCar);
+            gCarWaypoint = 0;
+            NPC_Move(npcid, gCarLoop[gCarWaypoint][0], gCarLoop[gCarWaypoint][1], gCarLoop[gCarWaypoint][2],
+                NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+            printf(LOG_TAG "car NPC %d put in vehicle %d and told to drive to loop point %d", npcid, gCar,
+                gCarWaypoint);
         }
     }
     else if (npcid == gNpcs[TARGET_NPC])
@@ -119,20 +136,20 @@ public NpcCarTick()
 {
     if (gNpcs[CAR_NPC] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[CAR_NPC]) || !gNpcSpawned[CAR_NPC])
         return 1;
-    if (NPC_IsMoving(gNpcs[CAR_NPC]))
+    new Float:x, Float:y, Float:z;
+    NPC_GetPos(gNpcs[CAR_NPC], x, y, z);
+    new Float:dx = x - gCarLoop[gCarWaypoint][0];
+    new Float:dy = y - gCarLoop[gCarWaypoint][1];
+    // Pick the next loop point before arrival. This keeps the car moving
+    // through the corners, so the heading turns gradually and never flips
+    // 180 degrees at a waypoint.
+    if (dx * dx + dy * dy > 16.0)
         return 1;
-    if (gCarNpcForward)
-    {
-        gCarNpcForward = 0;
-        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1280.0, 2512.0, 87.05, gCarNpcForward);
-        NPC_Move(gNpcs[CAR_NPC], -1280.0, 2512.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
-    }
-    else
-    {
-        gCarNpcForward = 1;
-        printf(LOG_TAG "npc-car route -> (%.1f,%.1f,%.1f) forward=%d", -1280.0, 2504.0, 87.05, gCarNpcForward);
-        NPC_Move(gNpcs[CAR_NPC], -1280.0, 2504.0, 87.05, NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
-    }
+    gCarWaypoint = (gCarWaypoint + 1) % 8;
+    printf(LOG_TAG "npc-car route -> loop point %d (%.1f,%.1f,%.1f)", gCarWaypoint,
+        gCarLoop[gCarWaypoint][0], gCarLoop[gCarWaypoint][1], gCarLoop[gCarWaypoint][2]);
+    NPC_Move(gNpcs[CAR_NPC], gCarLoop[gCarWaypoint][0], gCarLoop[gCarWaypoint][1],
+        gCarLoop[gCarWaypoint][2], NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
     return 1;
 }
 
@@ -173,8 +190,8 @@ public NpcCarLog()
     new moving = 0;
     if (gNpcs[CAR_NPC] != INVALID_NPC_ID && NPC_IsValid(gNpcs[CAR_NPC]))
         moving = NPC_IsMoving(gNpcs[CAR_NPC]) ? 1 : 0;
-    printf(LOG_TAG "npc-car pos=%.3f,%.3f,%.3f angle=%.2f vel=%.4f,%.4f,%.4f moving=%d forward=%d",
-        x, y, z, ang, vx, vy, vz, moving, gCarNpcForward);
+    printf(LOG_TAG "npc-car pos=%.3f,%.3f,%.3f angle=%.2f vel=%.4f,%.4f,%.4f moving=%d waypoint=%d",
+        x, y, z, ang, vx, vy, vz, moving, gCarWaypoint);
     return 1;
 }
 
