@@ -502,7 +502,7 @@ void SampClient::Process()
             break;
         case ID_INVALID_PASSWORD:
             Log("packet: ID_INVALID_PASSWORD");
-            Fail("wrong server password");
+            Fail("server password required");
             break;
         case SAMP_PACKET_PlayerSync:
         {

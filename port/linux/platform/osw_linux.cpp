@@ -738,29 +738,23 @@ static void SampTickRemoteVehicles(unsigned long long now)
             diff -= 6.2831853f;
         while (diff < -3.14159265f)
             diff += 6.2831853f;
-        if (fabsf(diff) > 1.5f)
-        {
-            // The server turned the car around at a waypoint. Match it at once
-            // so the car does not slide backwards while it yaws.
-            vehicle->SetHeading(targetHeading);
-            vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
-            vehicle->SetSteerAngle(0.0f);
-        }
-        else
-        {
-            float yawRate = diff * 0.25f;
-            if (yawRate > 0.16f)
-                yawRate = 0.16f;
-            else if (yawRate < -0.16f)
-                yawRate = -0.16f;
-            vehicle->SetTurnSpeed(0.0f, 0.0f, yawRate);
-            float steer = diff * 2.0f;
-            if (steer > 0.5f)
-                steer = 0.5f;
-            else if (steer < -0.5f)
-                steer = -0.5f;
-            vehicle->SetSteerAngle(steer);
-        }
+        // Turn the car toward the server heading with physics. Turn speed is
+        // per 50 Hz step, so 0.16 is about 8 rad/s: a full turn takes about
+        // 0.4 s and shows wheel steering and body motion. Never snap the
+        // heading, because an NPC car that reverses at a waypoint would flip
+        // 180 degrees in one frame.
+        float yawRate = diff * 0.25f;
+        if (yawRate > 0.16f)
+            yawRate = 0.16f;
+        else if (yawRate < -0.16f)
+            yawRate = -0.16f;
+        vehicle->SetTurnSpeed(0.0f, 0.0f, yawRate);
+        float steer = diff * 2.0f;
+        if (steer > 0.5f)
+            steer = 0.5f;
+        else if (steer < -0.5f)
+            steer = -0.5f;
+        vehicle->SetSteerAngle(steer);
         // Keep the remote car off the car AI and out of player input code.
         vehicle->SetStatus(STATUS_PLAYER);
         vehicle->SetGasPedal(0.0f);

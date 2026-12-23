@@ -24,7 +24,6 @@ final class LauncherSettings {
     static final String KEY_SAMP_HOST = "samp_host";
     static final String KEY_SAMP_PORT = "samp_port";
     static final String KEY_SAMP_NICK = "samp_nick";
-    static final String KEY_SAMP_PASSWORD = "samp_password";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTASA-SAMP";
     static final String DEFAULT_SHADOWS = "low";
