@@ -307,6 +307,12 @@ bool CWanted::AreArmyRequired()
 
 Int32 CWanted::NumOfHelisRequired()
 {
+#ifdef __ANDROID__
+    // SA-MP: the server owns the wanted level. The local single-player
+    // heli spawn must not react to it; servers spawn police themselves.
+    if (PortSampOnlyMode())
+        return 0;
+#endif
     if (PoliceBackOff())
         return 0;
 
