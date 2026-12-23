@@ -74,15 +74,15 @@ jobs:
           PW="${{ inputs.server_password }}"
           export GM PW
           python3 - <<'PY'
-import json, os
-path = 'config.json'
-with open(path) as f:
-    cfg = json.load(f)
-cfg['pawn']['main_scripts'] = [os.environ.get('GM', 'samp_test') + ' 1']
-cfg['password'] = os.environ.get('PW', '')
-with open(path, 'w') as f:
-    json.dump(cfg, f, indent=2)
-PY
+          import json, os
+          path = 'config.json'
+          with open(path) as f:
+              cfg = json.load(f)
+          cfg['pawn']['main_scripts'] = [os.environ.get('GM', 'samp_test') + ' 1']
+          cfg['password'] = os.environ.get('PW', '')
+          with open(path, 'w') as f:
+              json.dump(cfg, f, indent=2)
+          PY
           ./omp-server > "$GITHUB_WORKSPACE/server.out" 2>&1 &
           echo $! > "$GITHUB_WORKSPACE/server.pid"
           for i in $(seq 1 60); do
