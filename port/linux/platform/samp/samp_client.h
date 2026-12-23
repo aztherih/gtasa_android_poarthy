@@ -91,6 +91,11 @@ struct SampRemoteVehicle
     int id;
     int model;
     float pos[3];
+    float vel[3];
+    float quat[4];  // w, x, y, z
+    unsigned short keys;
+    unsigned short leftRight;
+    unsigned short upDown;
     float angle;
     unsigned char colour1;
     unsigned char colour2;
@@ -105,6 +110,12 @@ struct SampRemoteVehicle
     unsigned char objective;
     unsigned char siren;
     unsigned int serial;
+    // Sync-only state for the remote vehicle debugger and the game-side
+    // remote vehicle follower. syncSerial changes only on a packet 200.
+    unsigned int syncSerial;
+    unsigned int syncCount;
+    unsigned int lastSyncTick;
+    unsigned int lastDebugLogTick;
 };
 
 struct SampRemoteActor
@@ -351,6 +362,12 @@ public:
     unsigned int GetRemotePlayerEpoch() const { return remotePlayerEpoch_; }
     unsigned int GetRemoteVehicleEpoch() const { return remoteVehicleEpoch_; }
     unsigned int GetRemoteActorEpoch() const { return remoteActorEpoch_; }
+    unsigned int GetPacketTotal(int id) const { return (id >= 0 && id < 256) ? packetTotals_[id] : 0; }
+    unsigned int GetVehicleSyncOk() const { return vehicleSyncOk_; }
+    unsigned int GetVehicleSyncBad() const { return vehicleSyncBad_; }
+    unsigned int GetVehicleSyncSent() const { return vehicleSyncSent_; }
+    unsigned int GetTickMs() const { return Now(); }
+    const char* GetVehicleSyncError() const { return vehicleSyncError_; }
 
     const SampRemotePlayer* GetRemotePlayers() const { return remotePlayers_; }
     const SampRemoteVehicle* GetRemoteVehicles() const { return remoteVehicles_; }
@@ -564,6 +581,11 @@ private:
     SampLogCallback logCallback_;
     void* logUser_;
     unsigned int packetCounts_[256];
+    unsigned int packetTotals_[256];
+    unsigned int vehicleSyncOk_;
+    unsigned int vehicleSyncBad_;
+    unsigned int vehicleSyncSent_;
+    char vehicleSyncError_[128];
     unsigned int lastStatsTick_;
     SampState lastLoggedState_;
 

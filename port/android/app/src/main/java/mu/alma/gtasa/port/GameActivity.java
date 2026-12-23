@@ -70,6 +70,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private AlertDialog sampLogDialog;
     private TextView sampLogView;
     private boolean sampLogPolling;
+    private AlertDialog sampDebugDialog;
+    private TextView sampDebugView;
+    private boolean sampDebugPolling;
     private TextView sampStatusBadge;
     private TextView sampChatOverlay;
     private LinearLayout sampClassBar;
@@ -104,6 +107,16 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             if (added && sampLogView != null)
                 sampLogView.setText(sampLogHistory);
             sampHandler.postDelayed(this, 250);
+        }
+    };
+    private final Runnable sampDebugPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!sampDebugPolling)
+                return;
+            if (sampDebugView != null)
+                sampDebugView.setText(nativeSampGetSyncDebug());
+            sampHandler.postDelayed(this, 500);
         }
     };
     private final StringBuilder sampHistory = new StringBuilder();
@@ -571,6 +584,12 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         logButton.setOnClickListener(v -> showSampLogDialog());
         connectRow.addView(logButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Button debugButton = new Button(this);
+        debugButton.setText("Sync debug");
+        debugButton.setAllCaps(false);
+        debugButton.setOnClickListener(v -> showSampDebugDialog());
+        connectRow.addView(debugButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(connectRow);
 
         sampChatView = new TextView(this);
@@ -931,6 +950,44 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         startSampLogPolling();
     }
 
+    private void showSampDebugDialog() {
+        if (sampDebugDialog != null && sampDebugDialog.isShowing())
+            return;
+        float density = getResources().getDisplayMetrics().density;
+        sampDebugView = new TextView(this);
+        sampDebugView.setTextSize(10);
+        sampDebugView.setTypeface(Typeface.MONOSPACE);
+        sampDebugView.setTextColor(Color.WHITE);
+        sampDebugView.setText(nativeSampGetSyncDebug());
+        sampDebugView.setPadding((int) (8 * density), (int) (6 * density),
+                (int) (8 * density), (int) (6 * density));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(sampDebugView);
+        sampDebugDialog = new AlertDialog.Builder(this)
+                .setTitle("SA-MP sync debug (use Log for game-side veh debug)")
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .create();
+        sampDebugDialog.setOnDismissListener(dialog -> {
+            stopSampDebugPolling();
+            sampDebugDialog = null;
+        });
+        sampDebugDialog.show();
+        startSampDebugPolling();
+    }
+
+    private void startSampDebugPolling() {
+        if (sampDebugPolling)
+            return;
+        sampDebugPolling = true;
+        sampHandler.post(sampDebugPoll);
+    }
+
+    private void stopSampDebugPolling() {
+        sampDebugPolling = false;
+        sampHandler.removeCallbacks(sampDebugPoll);
+    }
+
     private void startSampLogPolling() {
         if (sampLogPolling)
             return;
@@ -1077,6 +1134,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         resumed = false;
         stopSampPolling();
         stopSampLogPolling();
+        stopSampDebugPolling();
         if (controls != null)
             controls.releaseAll();
         stopGyro();
@@ -1096,6 +1154,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         startSampPolling();
         if (sampLogDialog != null && sampLogDialog.isShowing())
             startSampLogPolling();
+        if (sampDebugDialog != null && sampDebugDialog.isShowing())
+            startSampDebugPolling();
         if (aiming)
             startGyro();
         if (fpsView != null) {
@@ -1205,6 +1265,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static native String nativeSampPopChat();
 
     private static native String nativeSampPopLog();
+
+    private static native String nativeSampGetSyncDebug();
 
     private static native int nativeSampGetPhase();
 

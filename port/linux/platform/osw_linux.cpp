@@ -102,6 +102,7 @@ extern "C" void PortSampProcess(void);
 #include "Renderer/specialfx.h"
 #include "Animation/AnimManager.h"
 #include "Task/TaskAnims.h"
+#include "Task/TaskCar.h"
 
 // ---- SA-MP-only mode ----
 // The app boots straight into SA-MP: no start-up movies, no frontend menu and no
@@ -120,6 +121,14 @@ static void SampLog(const char *message)
     fprintf(stderr, "samp: %s\n", message);
     fflush(stderr);
     PortTraceEvent("samp", message);
+}
+
+// Also copy the remote vehicle sync trace into the SA-MP log ring so the
+// in-app Log and Sync debug dialogs can show the game-side state.
+static void SampSyncLog(const char *message)
+{
+    SampLog(message);
+    PortSampAppendLog(message);
 }
 
 // Last SA-MP state seen by the frame loop, kept for the crash report. The crash
@@ -412,6 +421,14 @@ static float sampPlayerAnimSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerPrevPedPos[SAMP_MAX_PLAYERS][3];
 static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
 static unsigned int sampVehicleLastSerial[SAMP_MAX_VEHICLES];
+static unsigned int sampVehicleSyncSerial[SAMP_MAX_VEHICLES];
+static float sampVehicleTargetPos[SAMP_MAX_VEHICLES][3];
+static float sampVehicleTargetVel[SAMP_MAX_VEHICLES][3];
+static unsigned long long sampVehicleLastSyncMs[SAMP_MAX_VEHICLES];
+static unsigned long long sampVehicleLastDebugMs[SAMP_MAX_VEHICLES];
+static float sampVehicleDebugRate[SAMP_MAX_VEHICLES];
+static unsigned int sampVehicleDebugCount[SAMP_MAX_VEHICLES];
+static unsigned long long sampVehicleDebugWindowMs[SAMP_MAX_VEHICLES];
 static unsigned int sampLocalHealthSerial = 0;
 static unsigned int sampLocalArmourSerial = 0;
 static unsigned int sampLocalWeaponSerial = 0;
@@ -475,8 +492,16 @@ static bool SampLoadPedModel(int skin)
     return CStreaming::HasModelLoaded(skin);
 }
 
-static void SampTickRemoteVehicles(void)
+static void SampTickRemoteVehicles(unsigned long long now)
 {
+    static unsigned long long lastFrame = 0;
+    float dt = lastFrame == 0 ? 0.02f : (float)(now - lastFrame) * 0.001f;
+    if (dt < 0.001f)
+        dt = 0.001f;
+    if (dt > 0.1f)
+        dt = 0.1f;
+    lastFrame = now;
+    const float degToRad = 0.017453292519943295f;
     SampRemoteVehicleInfo info;
     for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
     {
@@ -486,11 +511,33 @@ static void SampTickRemoteVehicles(void)
         {
             if (vehicle != NULL)
             {
+                // Detach a remote ped that is still seated in this vehicle
+                // before the vehicle is deleted.
+                for (int p = 0; p < SAMP_MAX_PLAYERS; ++p)
+                {
+                    CPed *driver = sampPlayers[p];
+                    if (driver != NULL && driver->m_pMyVehicle == vehicle)
+                    {
+                        if (vehicle->pDriver == driver)
+                            vehicle->SetDriver(NULL);
+                        vehicle->RemovePassenger(driver);
+                        driver->m_pMyVehicle = NULL;
+                        driver->m_nPedFlags.bInVehicle = false;
+                        driver->SetUsesCollision(true);
+                    }
+                }
                 CWorld::Remove(vehicle);
                 CWorld::RemoveReferencesToDeletedObject(vehicle);
                 delete vehicle;
                 sampVehicles[i] = NULL;
             }
+            sampVehicleSyncSerial[i] = 0;
+            sampVehicleLastSerial[i] = 0;
+            sampVehicleLastSyncMs[i] = 0;
+            sampVehicleLastDebugMs[i] = 0;
+            sampVehicleDebugRate[i] = 0.0f;
+            sampVehicleDebugCount[i] = 0;
+            sampVehicleDebugWindowMs[i] = 0;
             continue;
         }
         if (vehicle == NULL)
@@ -517,7 +564,11 @@ static void SampTickRemoteVehicles(void)
             vehicle = CCarCtrl::CreateCarForScript(info.model, CVector(info.pos[0], info.pos[1], info.pos[2]), false);
             if (vehicle == NULL)
                 continue;
-            vehicle->SetHeading(info.angle * 0.017453292519943295f);
+            // CreateCarForScript adds the model centre offset to the z it is
+            // given. The server position is the vehicle centre, so set it
+            // exactly and let physics find the ground.
+            vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2]));
+            vehicle->SetHeading(info.angle * degToRad);
             vehicle->m_colour1 = (uint8)info.colour1;
             vehicle->m_colour2 = (uint8)info.colour2;
             vehicle->m_nHealth = info.health > 0.0f ? info.health : 1000.0f;
@@ -527,31 +578,27 @@ static void SampTickRemoteVehicles(void)
             vehicle->m_nVehicleFlags.bSirenOrAlarm = (info.siren || info.alarm) ? true : false;
             sampVehicles[i] = vehicle;
             sampVehicleLastSerial[i] = info.serial;
+            sampVehicleSyncSerial[i] = info.syncSerial;
+            sampVehicleLastSyncMs[i] = now;
+            sampVehicleLastDebugMs[i] = now;
+            sampVehicleDebugWindowMs[i] = now;
+            sampVehicleDebugCount[i] = info.syncCount;
+            sampVehicleDebugRate[i] = 0.0f;
             for (int k = 0; k < 3; ++k)
+            {
                 sampVehiclePos[i][k] = info.pos[k];
+                sampVehicleTargetPos[i][k] = info.pos[k];
+                sampVehicleTargetVel[i][k] = info.vel[k];
+            }
             sampVehicleAngle[i] = info.angle;
-            char line[128];
-            snprintf(line, sizeof(line), "created remote vehicle id=%d model=%d", i, info.model);
-            SampLog(line);
+            char line[192];
+            snprintf(line, sizeof(line), "created remote vehicle id=%d model=%d pos=%.2f,%.2f,%.2f angle=%.1f vel=%.2f,%.2f,%.2f",
+                     i, info.model, info.pos[0], info.pos[1], info.pos[2], info.angle, info.vel[0], info.vel[1],
+                     info.vel[2]);
+            SampSyncLog(line);
         }
         else
         {
-            bool moved = false;
-            for (int k = 0; k < 3; ++k)
-            {
-                if (fabsf(sampVehiclePos[i][k] - info.pos[k]) > 0.02f)
-                    moved = true;
-            }
-            if (fabsf(sampVehicleAngle[i] - info.angle) > 0.5f)
-                moved = true;
-            if (moved)
-            {
-                vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2]));
-                vehicle->SetHeading(info.angle * 0.017453292519943295f);
-                for (int k = 0; k < 3; ++k)
-                    sampVehiclePos[i][k] = info.pos[k];
-                sampVehicleAngle[i] = info.angle;
-            }
             if (info.serial != sampVehicleLastSerial[i])
             {
                 sampVehicleLastSerial[i] = info.serial;
@@ -563,6 +610,123 @@ static void SampTickRemoteVehicles(void)
                 vehicle->m_nVehicleFlags.bIsLocked = info.doors ? true : false;
                 vehicle->m_nVehicleFlags.bSirenOrAlarm = (info.siren || info.alarm) ? true : false;
             }
+        }
+
+        bool newSync = info.syncSerial != sampVehicleSyncSerial[i];
+        if (newSync)
+        {
+            float jumpX = info.pos[0] - sampVehicleTargetPos[i][0];
+            float jumpY = info.pos[1] - sampVehicleTargetPos[i][1];
+            float jumpZ = info.pos[2] - sampVehicleTargetPos[i][2];
+            float jump = sqrtf(jumpX * jumpX + jumpY * jumpY + jumpZ * jumpZ);
+            bool first = sampVehicleSyncSerial[i] == 0;
+            sampVehicleSyncSerial[i] = info.syncSerial;
+            sampVehicleLastSyncMs[i] = now;
+            for (int k = 0; k < 3; ++k)
+            {
+                sampVehicleTargetPos[i][k] = info.pos[k];
+                sampVehicleTargetVel[i][k] = info.vel[k];
+                sampVehiclePos[i][k] = info.pos[k];
+            }
+            sampVehicleAngle[i] = info.angle;
+            if (now > sampVehicleDebugWindowMs[i])
+            {
+                unsigned int packets = info.syncCount - sampVehicleDebugCount[i];
+                sampVehicleDebugRate[i] =
+                    (float)packets * 1000.0f / (float)(now - sampVehicleDebugWindowMs[i]);
+                sampVehicleDebugCount[i] = info.syncCount;
+                sampVehicleDebugWindowMs[i] = now;
+            }
+            if (!first && jump > 10.0f)
+            {
+                vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2]));
+                vehicle->SetHeading(info.angle * degToRad);
+                vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+                vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+                char line[224];
+                snprintf(line, sizeof(line), "remote vehicle id=%d teleport jump=%.2f to %.2f,%.2f,%.2f", i, jump,
+                         info.pos[0], info.pos[1], info.pos[2]);
+                SampSyncLog(line);
+            }
+        }
+
+        // Follow the latest server state with vehicle physics. The server
+        // velocity is in GTA units per 50 Hz step, the same unit as
+        // m_vecMoveSpeed, so the game engine turns the wheels, plays the
+        // engine and keeps the car on the ground. A small velocity correction
+        // removes the position error between packets.
+        unsigned long long ageMs = now > sampVehicleLastSyncMs[i] ? now - sampVehicleLastSyncMs[i] : 0;
+        if (ageMs > 500)
+            ageMs = 500;
+        float ageSteps = (float)ageMs / 20.0f;
+        if (ageSteps > 6.0f)
+            ageSteps = 6.0f;
+        float tgtX = sampVehicleTargetPos[i][0] + sampVehicleTargetVel[i][0] * ageSteps;
+        float tgtY = sampVehicleTargetPos[i][1] + sampVehicleTargetVel[i][1] * ageSteps;
+        float tgtZ = sampVehicleTargetPos[i][2] + sampVehicleTargetVel[i][2] * ageSteps;
+        CVector localPos = vehicle->GetPosition();
+        float errX = tgtX - localPos.x;
+        float errY = tgtY - localPos.y;
+        float errZ = tgtZ - localPos.z;
+        float errH = sqrtf(errX * errX + errY * errY);
+        bool snapped = false;
+        if (errH > 12.0f || fabsf(errZ) > 8.0f)
+        {
+            vehicle->SetPosition(CVector(tgtX, tgtY, tgtZ));
+            vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+            vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+            localPos = CVector(tgtX, tgtY, tgtZ);
+            errX = errY = errZ = errH = 0.0f;
+            snapped = true;
+        }
+        float corrX = errX * 0.15f;
+        float corrY = errY * 0.15f;
+        float corrMag = sqrtf(corrX * corrX + corrY * corrY);
+        if (corrMag > 0.8f)
+        {
+            corrX *= 0.8f / corrMag;
+            corrY *= 0.8f / corrMag;
+        }
+        CVector curSpeed = vehicle->GetMoveSpeed();
+        float vx = sampVehicleTargetVel[i][0] + corrX;
+        float vy = sampVehicleTargetVel[i][1] + corrY;
+        float spd = sqrtf(vx * vx + vy * vy);
+        if (spd > 0.7f)
+        {
+            vx *= 0.7f / spd;
+            vy *= 0.7f / spd;
+        }
+        vehicle->SetMoveSpeed(vx, vy, curSpeed.z);
+        vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+        float targetHeading = sampVehicleAngle[i] * degToRad;
+        float curHeading = vehicle->GetHeading();
+        float diff = targetHeading - curHeading;
+        while (diff > 3.14159265f)
+            diff -= 6.2831853f;
+        while (diff < -3.14159265f)
+            diff += 6.2831853f;
+        if (fabsf(diff) > 0.005f && !snapped)
+        {
+            float maxTurn = 6.0f * dt;
+            float step = diff > maxTurn ? maxTurn : (diff < -maxTurn ? -maxTurn : diff);
+            vehicle->SetHeading(curHeading + step);
+        }
+
+        if (now - sampVehicleLastDebugMs[i] >= 1000)
+        {
+            sampVehicleLastDebugMs[i] = now;
+            CVector lp = vehicle->GetPosition();
+            CVector lv = vehicle->GetMoveSpeed();
+            char line[480];
+            snprintf(line, sizeof(line),
+                     "veh debug id=%d model=%d srv=(%.2f,%.2f,%.2f) tgt=(%.2f,%.2f,%.2f) loc=(%.2f,%.2f,%.2f) "
+                     "err=%.2f srvVel=(%.3f,%.3f,%.3f) locVel=(%.3f,%.3f,%.3f) hdg=%.1f/%.1f syncs=%u rate=%.1f/s "
+                     "keys=%u serial=%u",
+                     i, info.model, sampVehicleTargetPos[i][0], sampVehicleTargetPos[i][1], sampVehicleTargetPos[i][2],
+                     tgtX, tgtY, tgtZ, lp.x, lp.y, lp.z, errH, sampVehicleTargetVel[i][0], sampVehicleTargetVel[i][1],
+                     sampVehicleTargetVel[i][2], lv.x, lv.y, lv.z, curHeading / degToRad, sampVehicleAngle[i],
+                     info.syncCount, sampVehicleDebugRate[i], (unsigned)info.keys, info.serial);
+            SampSyncLog(line);
         }
     }
 }
@@ -744,14 +908,16 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 slot->m_nPedFlags.bInVehicle = true;
                 slot->SetPedState(PED_DRIVING);
                 slot->SetUsesCollision(false);
+                slot->GetPedIntelligence()->AddTaskDefault(new CTaskSimpleCarDrive(veh, NULL, true), true);
             }
-            CVector vp = veh->GetPosition();
-            slot->SetPosition(vp);
-            slot->SetHeading(veh->GetHeading());
+            // Let the car drive task place the ped on the seat and play the
+            // driver animation. Do not move the ped to the vehicle centre.
+            slot->SetPedPositionInCar();
             sampPlayerHasRender[i] = true;
             continue;
         }
-        if (!actors && slot->m_nPedFlags.bInVehicle && vehicleId < 0)
+        if (!actors && slot->m_nPedFlags.bInVehicle &&
+            (vehicleId < 0 || vehicleId >= SAMP_MAX_VEHICLES || sampVehicles[vehicleId] == NULL))
         {
             if (slot->m_pMyVehicle != NULL)
             {
@@ -1018,7 +1184,6 @@ static void SampTickRemote(unsigned long long now)
     if (now - lastRemote < 150)
         return;
     lastRemote = now;
-    SampTickRemoteVehicles();
     SampTickRemotePeds(true, now);
 }
 
@@ -1664,6 +1829,7 @@ static void PortSampTick(void)
     if (u.connected)
     {
         unsigned long long nowMs = SampMillis();
+        SampTickRemoteVehicles(nowMs);
         SampTickRemote(nowMs);
         SampTickRemotePeds(false, nowMs);
     }

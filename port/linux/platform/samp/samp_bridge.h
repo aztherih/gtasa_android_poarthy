@@ -131,6 +131,14 @@ typedef struct SampRemoteVehicleInfo
     int id;
     int model;
     float pos[3];
+    float vel[3];
+    float rot[4];  // quaternion w, x, y, z from packet 200
+    unsigned short keys;
+    unsigned short leftRight;
+    unsigned short upDown;
+    unsigned int syncSerial;
+    unsigned int syncCount;
+    unsigned int lastSyncMs;
     float angle;
     int colour1;
     int colour2;
@@ -308,6 +316,8 @@ int PortSampGetRemoteActorCount(void);
 int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out);
 int PortSampGetRemoteVehicle(int index, SampRemoteVehicleInfo* out);
 int PortSampGetRemoteActor(int index, SampRemoteActorInfo* out);
+int PortSampGetSyncDebug(char* out, int outSize);
+void PortSampAppendLog(const char* message);
 
 int PortSampSendDialogResponse(int dialogId, int response, int listItem, const char* text);
 int PortSampRequestScores(void);

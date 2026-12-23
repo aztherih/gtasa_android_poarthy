@@ -177,7 +177,10 @@ bool SampClient::SendVehicleSync(int vehicleId, const float pos[3], const float 
     bs.Write(landingGear);
     bs.Write((uint16_t)0);  // no trailer
     bs.Write((uint32_t)0);  // hydra thrust
-    return rak_->Send(&bs, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
+    bool sent = rak_->Send(&bs, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
+    if (sent)
+        vehicleSyncSent_++;
+    return sent;
 }
 
 // ---- RPC dispatch ---------------------------------------------------------
@@ -858,6 +861,10 @@ void SampClient::HandleSetVehiclePos(RPCParameters* params)
     SampRemoteVehicle& v = remoteVehicles_[id];
     for (int i = 0; i < 3; ++i)
         v.pos[i] = pos[i];
+    v.vel[0] = v.vel[1] = v.vel[2] = 0.0f;
+    v.syncSerial++;
+    v.syncCount++;
+    v.lastSyncTick = Now();
     v.serial++;
     remoteVehicleEpoch_++;
 }
@@ -871,6 +878,14 @@ void SampClient::HandleSetVehicleZAngle(RPCParameters* params)
         return;
     SampRemoteVehicle& v = remoteVehicles_[id];
     v.angle = angle;
+    float half = angle * 0.5f * 0.017453292519943295f;
+    v.quat[0] = cosf(half);
+    v.quat[1] = 0.0f;
+    v.quat[2] = 0.0f;
+    v.quat[3] = sinf(half);
+    v.syncSerial++;
+    v.syncCount++;
+    v.lastSyncTick = Now();
     v.serial++;
     remoteVehicleEpoch_++;
 }
@@ -1003,18 +1018,50 @@ void SampClient::HandleScoresPings(RPCParameters* params)
 
 void SampClient::HandleVehicleSyncPacket(BitStream& bs)
 {
+    const int packetBits = (int)bs.GetNumberOfBitsUsed();
+    auto fail = [this, packetBits](const char* why) {
+        vehicleSyncBad_++;
+        snprintf(vehicleSyncError_, sizeof(vehicleSyncError_), "%s (packet %d bits)", why, packetBits);
+        if (vehicleSyncBad_ <= 5 || (vehicleSyncBad_ % 100) == 0)
+            Log("packet 200 parse FAILED: %s (bad=%u ok=%u)", why, vehicleSyncBad_, vehicleSyncOk_);
+    };
     uint16_t player = 0;
-    if (!bs.Read(player) || player >= SAMP_MAX_PLAYERS || player == (uint16_t)playerId_)
+    if (!bs.Read(player))
+    {
+        fail("short player id");
+        return;
+    }
+    if (player >= SAMP_MAX_PLAYERS || player == (uint16_t)playerId_)
         return;
     uint16_t vehicle = 0, leftRight = 0, upDown = 0, keys = 0;
-    if (!bs.Read(vehicle) || !bs.Read(leftRight) || !bs.Read(upDown) || !bs.Read(keys) || vehicle >= SAMP_MAX_VEHICLES)
+    if (!bs.Read(vehicle) || !bs.Read(leftRight) || !bs.Read(upDown) || !bs.Read(keys))
+    {
+        fail("short vehicle/keys");
         return;
+    }
+    if (vehicle >= SAMP_MAX_VEHICLES)
+    {
+        fail("vehicle id out of range");
+        return;
+    }
     float qw = 1.0f, qx = 0.0f, qy = 0.0f, qz = 0.0f;
     if (!bs.ReadNormQuat(qw, qx, qy, qz))
+    {
+        fail("short quaternion");
         return;
+    }
     float pos[3], vel[3] = {0, 0, 0};
     if (!ReadVec3(bs, pos))
+    {
+        fail("short position");
         return;
+    }
+    if (!(pos[0] > -20000.0f && pos[0] < 20000.0f && pos[1] > -20000.0f && pos[1] < 20000.0f && pos[2] > -1000.0f &&
+          pos[2] < 200000.0f))
+    {
+        fail("position out of range");
+        return;
+    }
     float magnitude = 0.0f;
     if (bs.Read(magnitude) && magnitude > 0.00001f)
     {
@@ -1029,10 +1076,16 @@ void SampClient::HandleVehicleSyncPacket(BitStream& bs)
     uint16_t health = 1000;
     uint8_t ha = 0, addKey = 0;
     if (!bs.Read(health) || !bs.Read(ha) || !bs.Read(addKey))
+    {
+        fail("short health/weapon");
         return;
+    }
     bool siren = false, landing = false, hasHydra = false, hasTrailer = false;
-    bs.Read(siren);
-    bs.Read(landing);
+    if (!bs.Read(siren) || !bs.Read(landing))
+    {
+        fail("short siren/landing");
+        return;
+    }
     if (bs.Read(hasHydra) && hasHydra)
     {
         uint32_t hydra = 0;
@@ -1050,16 +1103,45 @@ void SampClient::HandleVehicleSyncPacket(BitStream& bs)
     {
         v.active = true;
         v.id = (int)vehicle;
+        v.model = 0;
     }
+    float dtMoveX = pos[0] - v.pos[0];
+    float dtMoveY = pos[1] - v.pos[1];
+    float dtMoveZ = pos[2] - v.pos[2];
+    const unsigned int now = Now();
     v.pos[0] = pos[0];
     v.pos[1] = pos[1];
     v.pos[2] = pos[2];
+    v.vel[0] = vel[0];
+    v.vel[1] = vel[1];
+    v.vel[2] = vel[2];
+    v.quat[0] = qw;
+    v.quat[1] = qx;
+    v.quat[2] = qy;
+    v.quat[3] = qz;
+    v.keys = keys;
+    v.leftRight = leftRight;
+    v.upDown = upDown;
     v.angle = angle;
     v.health = (float)health;
     if (siren)
         v.siren = 1;
     v.serial++;
+    v.syncSerial++;
+    v.syncCount++;
+    v.lastSyncTick = now;
+    vehicleSyncOk_++;
     remoteVehicleEpoch_++;
+    if (v.lastDebugLogTick == 0 || now - v.lastDebugLogTick >= 1000 || v.syncCount <= 3)
+    {
+        v.lastDebugLogTick = now;
+        Log("pkt200 ok: player=%u veh=%u sync=%u pos=(%.3f,%.3f,%.3f) vel=(%.3f,%.3f,%.3f) "
+            "q=(%.3f,%.3f,%.3f,%.3f) angle=%.1f keys=%u lr=%u ud=%u health=%.0f healthArmour=%u weapon=%u "
+            "siren=%d landing=%d delta=(%.3f,%.3f,%.3f) ok=%u bad=%u",
+            (unsigned)player, (unsigned)vehicle, v.syncCount, pos[0], pos[1], pos[2], vel[0], vel[1], vel[2], qw, qx, qy,
+            qz, angle, (unsigned)keys, (unsigned)leftRight, (unsigned)upDown, (float)health, (unsigned)ha,
+            (unsigned)addKey, siren ? 1 : 0, landing ? 1 : 0, dtMoveX, dtMoveY, dtMoveZ, vehicleSyncOk_, vehicleSyncBad_);
+    }
 
     SampRemotePlayer& p = remotePlayers_[player];
     if (!p.active)

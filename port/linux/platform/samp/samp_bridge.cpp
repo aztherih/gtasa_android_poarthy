@@ -235,6 +235,12 @@ int PortSampPopChat(char* out, int outSize)
     return 1;
 }
 
+void PortSampAppendLog(const char* message)
+{
+    if (message != NULL && message[0] != 0)
+        BridgeLog("%s", message);
+}
+
 int PortSampPopLog(char* out, int outSize)
 {
     if (out == NULL || outSize <= 0)
@@ -495,6 +501,79 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     return active;
 }
 
+int PortSampGetSyncDebug(char* out, int outSize)
+{
+    if (out == NULL || outSize <= 0)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    char* p = out;
+    int left = outSize;
+    auto add = [&p, &left](const char* fmt, ...) {
+        if (left <= 1)
+            return;
+        va_list args;
+        va_start(args, fmt);
+        int n = vsnprintf(p, (size_t)left, fmt, args);
+        va_end(args);
+        if (n < 0)
+            return;
+        if (n >= left)
+            n = left - 1;
+        p += n;
+        left -= n;
+    };
+    const unsigned int now = g_client.GetTickMs();
+    add("state=%d spawned=%d server='%s' error='%s'\n", (int)g_client.GetState(), g_client.IsSpawned() ? 1 : 0,
+        g_client.GetServerName(), g_client.GetLastError());
+    add("playerId=%d ping=%d tick=%u\n", g_client.GetPlayerId(), g_client.GetPing(), now);
+    add("rx total: p200(veh)=%u p207(foot)=%u p209(unocc)=%u p211(pass)=%u\n",
+        g_client.GetPacketTotal(200), g_client.GetPacketTotal(207), g_client.GetPacketTotal(209),
+        g_client.GetPacketTotal(211));
+    add("p200 parse: ok=%u bad=%u txVeh=%u\n", g_client.GetVehicleSyncOk(), g_client.GetVehicleSyncBad(),
+        g_client.GetVehicleSyncSent());
+    if (g_client.GetVehicleSyncError()[0] != 0)
+        add("last p200 error: %s\n", g_client.GetVehicleSyncError());
+    int activeVehicles = 0;
+    const SampRemoteVehicle* vehicles = g_client.GetRemoteVehicles();
+    for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
+    {
+        if (vehicles[i].active)
+            activeVehicles++;
+    }
+    add("remote vehicles active=%d localVeh=%d seat=%d\n", activeVehicles, g_client.GetVehicleId(),
+        g_client.GetVehicleSeat());
+    for (int i = 0; i < SAMP_MAX_VEHICLES && left > 120; ++i)
+    {
+        const SampRemoteVehicle& v = vehicles[i];
+        if (!v.active)
+            continue;
+        unsigned int age = v.lastSyncTick == 0 ? 0 : now - v.lastSyncTick;
+        add(" veh %d: model=%d sync=%u age=%ums\n", i, v.model, v.syncCount, age);
+        add("  pos=(%.3f,%.3f,%.3f) vel=(%.3f,%.3f,%.3f) angle=%.1f\n", v.pos[0], v.pos[1], v.pos[2],
+            v.vel[0], v.vel[1], v.vel[2], v.angle);
+        add("  quat=(%.3f,%.3f,%.3f,%.3f) keys=%u lr=%u ud=%u health=%.0f\n", v.quat[0], v.quat[1], v.quat[2],
+            v.quat[3], (unsigned)v.keys, (unsigned)v.leftRight, (unsigned)v.upDown, v.health);
+    }
+    const SampRemotePlayer* players = g_client.GetRemotePlayers();
+    int remoteInVehicle = 0;
+    for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+    {
+        if (players[i].active && players[i].vehicleId >= 0)
+            remoteInVehicle++;
+    }
+    add("remote players in vehicle=%d\n", remoteInVehicle);
+    for (int i = 0; i < SAMP_MAX_PLAYERS && left > 120; ++i)
+    {
+        const SampRemotePlayer& rp = players[i];
+        if (!rp.active || rp.vehicleId < 0)
+            continue;
+        add(" rped %d: skin=%d veh=%d pos=(%.3f,%.3f,%.3f) angle=%.1f\n", i, rp.skin, rp.vehicleId,
+            rp.pos[0], rp.pos[1], rp.pos[2], rp.angle);
+    }
+    pthread_mutex_unlock(&g_mutex);
+    return 1;
+}
+
 int PortSampGetRemoteVehicle(int index, SampRemoteVehicleInfo* out)
 {
     if (out == NULL || index < 0 || index >= SAMP_MAX_VEHICLES)
@@ -507,6 +586,19 @@ int PortSampGetRemoteVehicle(int index, SampRemoteVehicleInfo* out)
     out->pos[0] = v.pos[0];
     out->pos[1] = v.pos[1];
     out->pos[2] = v.pos[2];
+    out->vel[0] = v.vel[0];
+    out->vel[1] = v.vel[1];
+    out->vel[2] = v.vel[2];
+    out->rot[0] = v.quat[0];
+    out->rot[1] = v.quat[1];
+    out->rot[2] = v.quat[2];
+    out->rot[3] = v.quat[3];
+    out->keys = v.keys;
+    out->leftRight = v.leftRight;
+    out->upDown = v.upDown;
+    out->syncSerial = v.syncSerial;
+    out->syncCount = v.syncCount;
+    out->lastSyncMs = v.lastSyncTick;
     out->angle = v.angle;
     out->colour1 = v.colour1;
     out->colour2 = v.colour2;

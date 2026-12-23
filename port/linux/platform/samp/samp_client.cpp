@@ -165,7 +165,12 @@ SampClient::SampClient()
     nickname_[0] = 0;
     lastError_[0] = 0;
     serverName_[0] = 0;
+    vehicleSyncError_[0] = 0;
     memset(packetCounts_, 0, sizeof(packetCounts_));
+    memset(packetTotals_, 0, sizeof(packetTotals_));
+    vehicleSyncOk_ = 0;
+    vehicleSyncBad_ = 0;
+    vehicleSyncSent_ = 0;
     ResetWorldState();
 }
 
@@ -243,6 +248,14 @@ void SampClient::ResetWorldState()
         remoteVehicles_[i].boot = 0;
         remoteVehicles_[i].objective = 0;
         remoteVehicles_[i].siren = 0;
+        remoteVehicles_[i].syncSerial = 0;
+        remoteVehicles_[i].syncCount = 0;
+        remoteVehicles_[i].lastSyncTick = 0;
+        remoteVehicles_[i].lastDebugLogTick = 0;
+        remoteVehicles_[i].vel[0] = remoteVehicles_[i].vel[1] = remoteVehicles_[i].vel[2] = 0.0f;
+        remoteVehicles_[i].quat[0] = 1.0f;  // w
+        remoteVehicles_[i].quat[1] = remoteVehicles_[i].quat[2] = remoteVehicles_[i].quat[3] = 0.0f;
+        remoteVehicles_[i].keys = remoteVehicles_[i].leftRight = remoteVehicles_[i].upDown = 0;
     }
     for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
         remoteActors_[i].active = false;
@@ -455,6 +468,7 @@ void SampClient::Process()
     {
         unsigned char id = packet->data[0];
         packetCounts_[id]++;
+        packetTotals_[id]++;
         switch (id)
         {
         case ID_CONNECTION_REQUEST_ACCEPTED:
@@ -1362,6 +1376,15 @@ void SampClient::HandleVehicleStreamIn(RPCParameters* params)
     v.colour2 = colour2;
     v.health = health;
     v.interior = interior;
+    v.vel[0] = v.vel[1] = v.vel[2] = 0.0f;
+    float inHalf = angle * 0.5f * 0.017453292519943295f;
+    v.quat[0] = cosf(inHalf);
+    v.quat[1] = 0.0f;
+    v.quat[2] = 0.0f;
+    v.quat[3] = sinf(inHalf);
+    v.syncSerial++;
+    v.syncCount++;
+    v.lastSyncTick = Now();
     remoteVehicleEpoch_++;
     Log("RPC_VehicleStreamIn (164): id=%u model=%u pos=%.1f,%.1f,%.1f angle=%.1f colours=%u,%u health=%.0f",
         (unsigned)id, (unsigned)model, pos[0], pos[1], pos[2], angle, (unsigned)colour1, (unsigned)colour2, health);

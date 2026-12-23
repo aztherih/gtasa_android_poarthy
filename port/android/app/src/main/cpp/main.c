@@ -68,6 +68,7 @@ extern int PortSampSendChat(const char *message);
 extern void PortSampGetStatus(char *out, int outSize);
 extern int PortSampPopChat(char *out, int outSize);
 extern int PortSampPopLog(char *out, int outSize);
+extern int PortSampGetSyncDebug(char *out, int outSize);
 extern int PortSampGetPhase(void);
 extern int PortSampGetClassCount(void);
 extern int PortSampGetSelectedClass(void);
@@ -173,6 +174,14 @@ JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampPopLog(
     char buffer[600];
     if (!PortSampPopLog(buffer, (int)sizeof(buffer)))
         return NULL;
+    return (*env)->NewStringUTF(env, buffer);
+}
+
+JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGetSyncDebug(JNIEnv *env, jclass clazz)
+{
+    char buffer[16384];
+    buffer[0] = 0;
+    PortSampGetSyncDebug(buffer, (int)sizeof(buffer));
     return (*env)->NewStringUTF(env, buffer);
 }
 

@@ -70,7 +70,6 @@ new gNpcWaypoint[TEST_NPC_COUNT];
 new gNpcCount = 0;
 new gNpcSpawnedCount = 0;
 new gHitCooldown[TEST_NPC_COUNT];
-new gPickup;
 new Text:gHintText;
 
 // ---- players ---------------------------------------------------------------
@@ -160,8 +159,7 @@ public OnGameModeInit()
     }
     printf(LOG_TAG "NPCs created: %d of %d", gNpcCount, TEST_NPC_COUNT);
 
-    gPickup = CreatePickup(1240, 1, -1292.0, 2515.0, 87.5, -1);
-    gHintText = TextDrawCreate(18.0, 22.0, "GTASA SA-MP TEST");
+    gHintText = TextDrawCreate(160.0, 22.0, "GTASA SA-MP TEST");
     TextDrawLetterSize(gHintText, 0.35, 1.05);
     TextDrawColor(gHintText, 0xF3D27AFF);
     TextDrawSetOutline(gHintText, 1);
@@ -171,6 +169,7 @@ public OnGameModeInit()
 
     SetTimer("SampNpcPatrol", 1000, true);
     SetTimer("SampStatusLog", 30000, true);
+    SetTimer("SampVehicleDebugLog", 2000, true);
     printf(LOG_TAG "OnGameModeInit: done (vehicles=%d npcs=%d)", gCarCount, gNpcCount);
     return 1;
 }
@@ -196,6 +195,28 @@ public SampStatusLog()
 {
     printf(LOG_TAG "status: players=%d vehicles=%d npcs=%d spawned_npcs=%d",
         gPlayerCount, gCarCount, gNpcCount, gNpcSpawnedCount);
+    return 1;
+}
+
+// Server-side sync debug: prints what the server sends for the NPC car so the
+// client sync debug panel and samp.log can be compared with it.
+forward SampVehicleDebugLog();
+public SampVehicleDebugLog()
+{
+    if (gCars[0] == INVALID_VEHICLE_ID || !NPC_IsValid(gNpcs[TEST_CAR_NPC]))
+        return 1;
+    new Float:vx, Float:vy, Float:vz;
+    new Float:ax, Float:ay, Float:az;
+    new Float:va;
+    new Float:nx, Float:ny, Float:nz;
+    GetVehiclePos(gCars[0], vx, vy, vz);
+    GetVehicleVelocity(gCars[0], ax, ay, az);
+    GetVehicleZAngle(gCars[0], va);
+    NPC_GetPos(gNpcs[TEST_CAR_NPC], nx, ny, nz);
+    new Float:vh = GetVehicleHealth(gCars[0]);
+    printf(LOG_TAG "veh debug: npc=%d vehicle=%d model=%d carPos=%.3f,%.3f,%.3f carVel=%.4f,%.4f,%.4f carAngle=%.2f health=%.0f npcPos=%.3f,%.3f,%.3f moving=%d",
+        gNpcs[TEST_CAR_NPC], gCars[0], GetVehicleModel(gCars[0]), vx, vy, vz, ax, ay, az, va, vh, nx, ny, nz,
+        NPC_IsMoving(gNpcs[TEST_CAR_NPC]) ? 1 : 0);
     return 1;
 }
 
@@ -356,6 +377,25 @@ public OnPlayerCommandText(playerid, cmdtext[])
         SendClientMessage(playerid, 0xFFFFFFFF, "/pos /ui /game /anim /stopanim /lock /unlock = test commands");
         return 1;
     }
+    if (strcmp(cmdtext, "/sync", true) == 0)
+    {
+        if (gCars[0] != INVALID_VEHICLE_ID)
+        {
+            new Float:vx, Float:vy, Float:vz, Float:va;
+            GetVehiclePos(gCars[0], vx, vy, vz);
+            GetVehicleZAngle(gCars[0], va);
+            SendClientMessage(playerid, 0xFFD700FF, "Server vehicle %d: %.2f, %.2f, %.2f angle %.1f", gCars[0], vx, vy, vz, va);
+        }
+        if (NPC_IsValid(gNpcs[TEST_CAR_NPC]))
+        {
+            new Float:nx, Float:ny, Float:nz;
+            NPC_GetPos(gNpcs[TEST_CAR_NPC], nx, ny, nz);
+            SendClientMessage(playerid, 0xFFD700FF, "Server car NPC %d: %.2f, %.2f, %.2f moving %d", gNpcs[TEST_CAR_NPC], nx, ny, nz,
+                NPC_IsMoving(gNpcs[TEST_CAR_NPC]) ? 1 : 0);
+        }
+        SampVehicleDebugLog();
+        return 1;
+    }
     if (strcmp(cmdtext, "/pos", true) == 0)
     {
         new Float:x, Float:y, Float:z;
@@ -441,16 +481,6 @@ public OnDialogResponse(playerid, dialogid, response, listitem, inputtext[])
 public OnPlayerPickUpPickup(playerid, pickupid)
 {
     printf(LOG_TAG "OnPlayerPickUpPickup: player=%d pickup=%d", playerid, pickupid);
-    SendClientMessage(playerid, 0xFFD700FF, "Server: pickup picked up.");
-    DestroyPickup(pickupid);
-    SetTimer("RespawnTestPickup", 5000, false);
-    return 1;
-}
-
-forward RespawnTestPickup();
-public RespawnTestPickup()
-{
-    gPickup = CreatePickup(1240, 1, -1292.0, 2515.0, 87.5, -1);
     return 1;
 }
 
