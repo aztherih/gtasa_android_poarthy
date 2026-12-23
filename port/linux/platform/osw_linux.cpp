@@ -569,6 +569,14 @@ static void SampTickRemoteVehicles(unsigned long long now)
             // exactly and let physics find the ground.
             vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2]));
             vehicle->SetHeading(info.angle * degToRad);
+            // Remote vehicles are server-driven. Freeze them so local GTA
+            // physics (gravity, collisions, suspension) cannot move them or
+            // launch them into the air. The server state sets the matrix.
+            vehicle->m_nPhysicalFlags.bInfiniteMass = true;
+            vehicle->m_nPhysicalFlags.bInfiniteMassFixed = true;
+            vehicle->m_nPhysicalFlags.bCoorsFrozenByScript = true;
+            vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+            vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
             vehicle->m_colour1 = (uint8)info.colour1;
             vehicle->m_colour2 = (uint8)info.colour2;
             vehicle->m_nHealth = info.health > 0.0f ? info.health : 1000.0f;
@@ -650,11 +658,10 @@ static void SampTickRemoteVehicles(unsigned long long now)
             }
         }
 
-        // Follow the latest server state with vehicle physics. The server
-        // velocity is in GTA units per 50 Hz step, the same unit as
-        // m_vecMoveSpeed, so the game engine turns the wheels, plays the
-        // engine and keeps the car on the ground. A small velocity correction
-        // removes the position error between packets.
+        // Follow the latest server state directly. The server velocity is in
+        // GTA units per 50 Hz step. Extrapolate between packets, then write
+        // the position and heading to the vehicle matrix. The vehicle is
+        // frozen, so local physics cannot move it, tilt it or launch it.
         unsigned long long ageMs = now > sampVehicleLastSyncMs[i] ? now - sampVehicleLastSyncMs[i] : 0;
         if (ageMs > 500)
             ageMs = 500;
@@ -669,34 +676,25 @@ static void SampTickRemoteVehicles(unsigned long long now)
         float errY = tgtY - localPos.y;
         float errZ = tgtZ - localPos.z;
         float errH = sqrtf(errX * errX + errY * errY);
-        bool snapped = false;
+        float newX, newY, newZ;
         if (errH > 12.0f || fabsf(errZ) > 8.0f)
         {
-            vehicle->SetPosition(CVector(tgtX, tgtY, tgtZ));
-            vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
-            vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
-            localPos = CVector(tgtX, tgtY, tgtZ);
-            errX = errY = errZ = errH = 0.0f;
-            snapped = true;
+            newX = tgtX;
+            newY = tgtY;
+            newZ = tgtZ;
         }
-        float corrX = errX * 0.15f;
-        float corrY = errY * 0.15f;
-        float corrMag = sqrtf(corrX * corrX + corrY * corrY);
-        if (corrMag > 0.8f)
+        else
         {
-            corrX *= 0.8f / corrMag;
-            corrY *= 0.8f / corrMag;
+            // Catch up to the target in about 80 ms to smooth packet steps.
+            float k = dt * 12.0f;
+            if (k > 1.0f)
+                k = 1.0f;
+            newX = localPos.x + errX * k;
+            newY = localPos.y + errY * k;
+            newZ = localPos.z + errZ * k;
         }
-        CVector curSpeed = vehicle->GetMoveSpeed();
-        float vx = sampVehicleTargetVel[i][0] + corrX;
-        float vy = sampVehicleTargetVel[i][1] + corrY;
-        float spd = sqrtf(vx * vx + vy * vy);
-        if (spd > 0.7f)
-        {
-            vx *= 0.7f / spd;
-            vy *= 0.7f / spd;
-        }
-        vehicle->SetMoveSpeed(vx, vy, curSpeed.z);
+        vehicle->SetPosition(CVector(newX, newY, newZ));
+        vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
         vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
         float targetHeading = sampVehicleAngle[i] * degToRad;
         float curHeading = vehicle->GetHeading();
@@ -705,9 +703,9 @@ static void SampTickRemoteVehicles(unsigned long long now)
             diff -= 6.2831853f;
         while (diff < -3.14159265f)
             diff += 6.2831853f;
-        if (fabsf(diff) > 0.005f && !snapped)
+        if (fabsf(diff) > 0.005f)
         {
-            float maxTurn = 6.0f * dt;
+            float maxTurn = 8.0f * dt;
             float step = diff > maxTurn ? maxTurn : (diff < -maxTurn ? -maxTurn : diff);
             vehicle->SetHeading(curHeading + step);
         }
