@@ -834,6 +834,47 @@ void CWanted::SetWantedLevel(Int32 NewLev)
     UpdateWantedLevel();
 }
 
+// SA-MP server owned wanted level: the same points as SetWantedLevel, but
+// not blocked by the SA-MP-only filter that rejects local single-player crimes.
+void CWanted::SetWantedLevelFromServer(Int32 NewLev)
+{
+    if (CCheat::IsCheatActive(CCheat::NOTWANTED_CHEAT))
+        return;
+
+    if (NewLev > MaximumWantedLevel)
+        NewLev = MaximumWantedLevel;
+    if (NewLev < WANTED_CLEAN)
+        NewLev = WANTED_CLEAN;
+    ClearQdCrimes();
+
+    switch (NewLev)
+    {
+    case WANTED_LEVEL1:
+        m_nWantedLevel = WANTED_POINTS_LEVEL1 + WANTED_POINTS_SET_MARGIN;
+        break;
+    case WANTED_LEVEL2:
+        m_nWantedLevel = WANTED_POINTS_LEVEL2 + WANTED_POINTS_SET_MARGIN;
+        break;
+    case WANTED_LEVEL3:
+        m_nWantedLevel = WANTED_POINTS_LEVEL3 + WANTED_POINTS_SET_MARGIN;
+        break;
+    case WANTED_LEVEL4:
+        m_nWantedLevel = WANTED_POINTS_LEVEL4 + WANTED_POINTS_SET_MARGIN;
+        break;
+    case WANTED_LEVEL5:
+        m_nWantedLevel = WANTED_POINTS_LEVEL5 + WANTED_POINTS_SET_MARGIN;
+        break;
+    case WANTED_LEVEL6:
+        m_nWantedLevel = WANTED_POINTS_LEVEL6 + WANTED_POINTS_SET_MARGIN;
+        break;
+    case WANTED_CLEAN:
+        m_nWantedLevel = 0;
+        break;
+    }
+
+    UpdateWantedLevel();
+}
+
 void CWanted::CheatWantedLevel(Int32 NewLev)
 {
     if (NewLev > MaximumWantedLevel)

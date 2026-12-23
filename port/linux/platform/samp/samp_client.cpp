@@ -189,6 +189,7 @@ void SampClient::ResetWorldState()
     localAngle_ = 0.0f;
     localHealth_ = 100.0f;
     localArmour_ = 0.0f;
+    localWantedLevel_ = 0;
     localInterior_ = 0;
     cameraMode_ = 0;
     cameraPos_[0] = cameraPos_[1] = cameraPos_[2] = 0.0f;
@@ -211,6 +212,7 @@ void SampClient::ResetWorldState()
     team_ = 0;
     healthSerial_ = 0;
     armourSerial_ = 0;
+    wantedSerial_ = 0;
     controllableSerial_ = 0;
     gravitySerial_ = 0;
     weaponSerial_ = 0;
@@ -342,6 +344,8 @@ bool SampClient::Connect(const char* host, unsigned short port, const char* nick
                                         this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerHealth, &SampClient::OnRpcSetPlayerHealth, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerArmour, &SampClient::OnRpcSetPlayerArmour, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerWantedLevel, &SampClient::OnRpcSetPlayerWantedLevel,
+                                        this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerSkin, &SampClient::OnRpcSetPlayerSkin, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetPlayerInterior, &SampClient::OnRpcSetPlayerInterior, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_SetCameraPos, &SampClient::OnRpcSetCameraPos, this);
@@ -889,6 +893,10 @@ void SampClient::OnRpcSetPlayerArmour(RPCParameters* params, void* extra)
 {
     static_cast<SampClient*>(extra)->HandleSetPlayerArmour(params);
 }
+void SampClient::OnRpcSetPlayerWantedLevel(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleSetPlayerWantedLevel(params);
+}
 void SampClient::OnRpcSetPlayerSkin(RPCParameters* params, void* extra)
 {
     static_cast<SampClient*>(extra)->HandleSetPlayerSkin(params);
@@ -1137,6 +1145,19 @@ void SampClient::HandleSetPlayerHealth(RPCParameters* params)
     localHealth_ = health;
     healthSerial_++;
     Log("RPC_SetPlayerHealth: %.1f", health);
+}
+
+void SampClient::HandleSetPlayerWantedLevel(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint8_t level = 0;
+    if (!bs.Read(level))
+        return;
+    if (level > 6)
+        level = 6;
+    localWantedLevel_ = (int)level;
+    wantedSerial_++;
+    Log("RPC_SetPlayerWantedLevel: %u", (unsigned)level);
 }
 
 void SampClient::HandleSetPlayerArmour(RPCParameters* params)

@@ -98,6 +98,7 @@ public:
     void RegisterCrime_Immediately(eCrimeType CrimeType, const CVector &Pos, s_native IDKey,
                                    bool bPoliceDontReallyCare);
     void SetWantedLevel(Int32 NewLev);
+    void SetWantedLevelFromServer(Int32 NewLev);
     void CheatWantedLevel(Int32 NewLev);
     void SetWantedLevelNoDrop(Int32 NewLev);
     void ClearWantedLevelAndGoOnParole();

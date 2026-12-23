@@ -76,6 +76,8 @@ typedef struct SampGameUpdate
     unsigned int remoteActorEpoch;
     unsigned int healthSerial;
     unsigned int armourSerial;
+    int wantedLevel;
+    unsigned int wantedSerial;
     unsigned int velocitySerial;
     unsigned int controllableSerial;
     int controllable;

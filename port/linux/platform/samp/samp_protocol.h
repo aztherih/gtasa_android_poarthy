@@ -82,6 +82,7 @@ enum SampRpcId
     SAMP_RPC_CreatePickup = 95,
     SAMP_RPC_DestroyPickup = 63,
     SAMP_RPC_OnPlayerPickUpPickup = 131,
+    SAMP_RPC_SetPlayerWantedLevel = 133,
     SAMP_RPC_CreateObject = 44,
     SAMP_RPC_DestroyObject = 47,
     SAMP_RPC_MoveObject = 99,

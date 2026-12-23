@@ -376,6 +376,8 @@ void PortSampGetGameUpdate(SampGameUpdate* out)
     out->remoteActorEpoch = g_client.GetRemoteActorEpoch();
     out->healthSerial = g_client.GetHealthSerial();
     out->armourSerial = g_client.GetArmourSerial();
+    out->wantedLevel = g_client.GetLocalWantedLevel();
+    out->wantedSerial = g_client.GetWantedSerial();
     g_client.GetLocalVelocity(out->velocity);
     out->velocitySerial = g_client.GetVelocitySerial();
     out->controllable = g_client.IsControllable() ? 1 : 0;

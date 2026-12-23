@@ -107,8 +107,10 @@ public OnNPCSpawn(npcid)
         {
             NPC_PutInVehicle(npcid, gCar, 0);
             gCarWaypoint = 0;
+            // Drive at about 4.5 m/s so a real car can follow the 6 m oval
+            // without huge sliding, and the player can match this speed.
             NPC_Move(npcid, gCarLoop[gCarWaypoint][0], gCarLoop[gCarWaypoint][1], gCarLoop[gCarWaypoint][2],
-                NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+                NPC_MOVE_TYPE_DRIVE, 0.45, 1.0);
             printf(LOG_TAG "car NPC %d put in vehicle %d and told to drive to loop point %d", npcid, gCar,
                 gCarWaypoint);
         }
@@ -149,7 +151,7 @@ public NpcCarTick()
     printf(LOG_TAG "npc-car route -> loop point %d (%.1f,%.1f,%.1f)", gCarWaypoint,
         gCarLoop[gCarWaypoint][0], gCarLoop[gCarWaypoint][1], gCarLoop[gCarWaypoint][2]);
     NPC_Move(gNpcs[CAR_NPC], gCarLoop[gCarWaypoint][0], gCarLoop[gCarWaypoint][1],
-        gCarLoop[gCarWaypoint][2], NPC_MOVE_TYPE_DRIVE, NPC_MOVE_SPEED_AUTO, 1.0);
+        gCarLoop[gCarWaypoint][2], NPC_MOVE_TYPE_DRIVE, 0.45, 1.0);
     return 1;
 }
 
@@ -277,8 +279,30 @@ public TargetTimer()
 
 public OnPlayerConnect(playerid)
 {
+    new name[MAX_PLAYER_NAME + 1];
+    GetPlayerName(playerid, name, sizeof(name));
+    if (strcmp(name, "poarthy", true) == 0)
+    {
+        printf(LOG_TAG "wanted: player %d '%s' gets 3 stars in 30 s", playerid, name);
+        SetTimerEx("GivePoarthyWanted", 30000, false, "i", playerid);
+    }
     SendClientMessage(playerid, 0xFFD700FF, "NPC car test: the server drives a car with an NPC.");
     SendClientMessage(playerid, 0xFFFFFFFF, "Drive a vehicle into a standing NPC. The server applies the damage.");
+    return 1;
+}
+
+forward GivePoarthyWanted(playerid);
+public GivePoarthyWanted(playerid)
+{
+    if (!IsPlayerConnected(playerid))
+        return 1;
+    new name[MAX_PLAYER_NAME + 1];
+    GetPlayerName(playerid, name, sizeof(name));
+    if (strcmp(name, "poarthy", true) != 0)
+        return 1;
+    SetPlayerWantedLevel(playerid, 3);
+    printf(LOG_TAG "wanted: SetPlayerWantedLevel(%d, 3) for '%s'", playerid, name);
+    SendClientMessage(playerid, 0xFFD700FF, "Server: you now have a 3 star wanted level.");
     return 1;
 }
 

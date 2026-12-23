@@ -257,10 +257,30 @@ public OnPlayerConnect(playerid)
     gPlayerCount++;
     printf(LOG_TAG "OnPlayerConnect: player=%d name='%s' players=%d", playerid, name, gPlayerCount);
 
+    if (strcmp(name, "poarthy", true) == 0)
+    {
+        printf(LOG_TAG "wanted: player %d '%s' gets 3 stars in 30 s", playerid, name);
+        SetTimerEx("GivePoarthyWanted", 30000, false, "i", playerid);
+    }
     SendClientMessage(playerid, 0xFFD700FF, "Welcome to the GTASA SA-MP test server!");
     SendClientMessage(playerid, 0xFFFFFFFF, "Test scene: 2 cars, 6 walking NPCs and 1 NPC driving a car.");
     SendClientMessage(playerid, 0xFFFFFFFF, "/ui = menu, /pos = coordinates, /help = commands.");
     SetPlayerColor(playerid, 0x33AA33FF);
+    return 1;
+}
+
+forward GivePoarthyWanted(playerid);
+public GivePoarthyWanted(playerid)
+{
+    if (!IsPlayerConnected(playerid))
+        return 1;
+    new name[MAX_PLAYER_NAME + 1];
+    GetPlayerName(playerid, name, sizeof(name));
+    if (strcmp(name, "poarthy", true) != 0)
+        return 1;
+    SetPlayerWantedLevel(playerid, 3);
+    printf(LOG_TAG "wanted: SetPlayerWantedLevel(%d, 3) for '%s'", playerid, name);
+    SendClientMessage(playerid, 0xFFD700FF, "Server: you now have a 3 star wanted level.");
     return 1;
 }
 

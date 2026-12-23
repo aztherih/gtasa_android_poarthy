@@ -82,6 +82,7 @@ extern "C" void PortSampProcess(void);
 #include "samp/samp_bridge.h"
 #include "samp/samp_protocol.h"
 #include "Core/Clock.h"
+#include "Core/Wanted.h"
 #include "Core/FileLoader.h"
 #include "Core/World.h"
 #include "Renderer/Streaming.h"
@@ -103,6 +104,7 @@ extern "C" void PortSampProcess(void);
 #include "Animation/AnimManager.h"
 #include "Task/TaskAnims.h"
 #include "Task/TaskCar.h"
+#include "Task/TaskCarUtils.h"
 #include "Vehicles/Automobile.h"
 #include "Vehicles/Bike.h"
 
@@ -445,6 +447,7 @@ static CVehicle *sampVehicles[SAMP_MAX_VEHICLES];
 static CPed *sampPlayers[SAMP_MAX_PLAYERS];
 static CPed *sampActors[SAMP_MAX_ACTORS];
 static float sampVehicleAngle[SAMP_MAX_VEHICLES];
+static float sampVehicleSteerAngle[SAMP_MAX_VEHICLES];
 static float sampPlayerPos[SAMP_MAX_PLAYERS][3];
 static float sampPlayerAngle[SAMP_MAX_PLAYERS];
 static float sampActorPos[SAMP_MAX_ACTORS][3];
@@ -590,6 +593,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
                         if (vehicle->pDriver == driver)
                             vehicle->SetDriver(NULL);
                         vehicle->RemovePassenger(driver);
+                        CCarEnterExit::RemoveCarSitAnim(*driver);
                         driver->m_pMyVehicle = NULL;
                         driver->m_nPedFlags.bInVehicle = false;
                         driver->SetUsesCollision(true);
@@ -602,6 +606,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
             }
             sampVehicleSyncSerial[i] = 0;
             sampVehicleLastSerial[i] = 0;
+            sampVehicleSteerAngle[i] = 0.0f;
             sampVehicleZOffset[i] = 0.0f;
             sampVehicleLastSyncMs[i] = 0;
             sampVehicleLastDebugMs[i] = 0;
@@ -642,7 +647,9 @@ static void SampTickRemoteVehicles(unsigned long long now)
             sampVehicleZOffset[i] = vehicle->GetPosition().z - info.pos[2];
             // Remote vehicles use normal GTA physics. Do not freeze the car:
             // frozen physics removes wheels, suspension and gravity, so the car
-            // can only slide. Server velocity and steering drive the physics.
+            // can only slide. Drive it with the same gas, brake and steering
+            // inputs as a local player so the car itself turns, leans and
+            // rolls its wheels.
             vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
             vehicle->SetTurnSpeed(0.0f, 0.0f, 0.0f);
             vehicle->SetSteerAngle(0.0f);
@@ -651,6 +658,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
             vehicle->SetIsHandbrakeOn(false);
             vehicle->SetStatus(STATUS_PLAYER);
             vehicle->SetPosition(CVector(info.pos[0], info.pos[1], info.pos[2] + sampVehicleZOffset[i]));
+            vehicle->SetMoveSpeed(CVector(info.vel[0], info.vel[1], 0.0f));
             vehicle->m_colour1 = (uint8)info.colour1;
             vehicle->m_colour2 = (uint8)info.colour2;
             vehicle->m_nHealth = info.health > 0.0f ? info.health : 1000.0f;
@@ -661,6 +669,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
             sampVehicles[i] = vehicle;
             sampVehicleLastSerial[i] = info.serial;
             sampVehicleSyncSerial[i] = info.syncSerial;
+            sampVehicleSteerAngle[i] = 0.0f;
             sampVehicleLastSyncMs[i] = now;
             sampVehicleLastDebugMs[i] = now;
             sampVehicleDebugWindowMs[i] = now;
@@ -735,6 +744,10 @@ static void SampTickRemoteVehicles(unsigned long long now)
                 traceSnap = "jump";
                 SampSnapRemoteVehicle(vehicle, info.pos[0], info.pos[1], info.pos[2] + sampVehicleZOffset[i],
                                       info.angle);
+                sampVehicleSteerAngle[i] = 0.0f;
+                vehicle->SetGasPedal(0.0f);
+                vehicle->SetBrakePedal(0.0f);
+                vehicle->SetMoveSpeed(CVector(sampVehicleTargetVel[i][0], sampVehicleTargetVel[i][1], 0.0f));
                 char line[224];
                 snprintf(line, sizeof(line), "remote vehicle id=%d teleport jump=%.2f to %.2f,%.2f,%.2f", i, jump,
                          info.pos[0], info.pos[1], info.pos[2]);
@@ -743,9 +756,14 @@ static void SampTickRemoteVehicles(unsigned long long now)
         }
 
         // Remote vehicles follow the server state with normal GTA physics.
-        // Server velocity is in GTA units per 50 Hz step, the same unit as
-        // m_vecMoveSpeed. Local gravity and suspension place the car on the
-        // ground, so server Z is only used for the off-ground check.
+        // The server position is the path target and the server velocity (GTA
+        // units per 50 Hz step) gives the target speed. Drive the car only with
+        // the gas, brake and steering inputs a local player uses, so GTA turns
+        // the front wheels, rolls the body on the suspension, spins the wheels
+        // and lets the rear slide by itself. Do not write MoveSpeed or
+        // TurnSpeed here: that bypasses the suspension and makes the car a flat
+        // model on a turntable. Local gravity and suspension place the car on
+        // the ground, so server Z is only used for the off-ground check.
         unsigned long long ageMs = now > sampVehicleLastSyncMs[i] ? now - sampVehicleLastSyncMs[i] : 0;
         if (ageMs > 500)
             ageMs = 500;
@@ -765,18 +783,26 @@ static void SampTickRemoteVehicles(unsigned long long now)
         CVector localPos = vehicle->GetPosition();
         CVector localSpeed = vehicle->GetMoveSpeed();
         CVector up = vehicle->GetMatrix().GetUp();
+        CVector fwd = vehicle->GetMatrix().GetForward();
+        CVector right = vehicle->GetMatrix().GetRight();
         float errX = tgtX - localPos.x;
         float errY = tgtY - localPos.y;
         float errH = sqrtf(errX * errX + errY * errY);
         bool flipped = up.z < 0.2f;
         bool offGround = fabsf(localPos.z - tgtZ) > 6.0f;
-        bool turningAround = fabsf(diff) > 1.04719755f;
-        if (errH > 12.0f || flipped || offGround)
+        if (errH > 25.0f || flipped || offGround)
         {
-            traceSnap = errH > 12.0f ? "errH" : flipped ? "flipped" : "offGround";
+            traceSnap = errH > 25.0f ? "errH" : flipped ? "flipped" : "offGround";
             SampSnapRemoteVehicle(vehicle, tgtX, tgtY, tgtZ, sampVehicleAngle[i]);
+            sampVehicleSteerAngle[i] = 0.0f;
+            vehicle->SetGasPedal(0.0f);
+            vehicle->SetBrakePedal(0.0f);
+            vehicle->SetMoveSpeed(CVector(sampVehicleTargetVel[i][0], sampVehicleTargetVel[i][1], 0.0f));
             localPos = vehicle->GetPosition();
             localSpeed = vehicle->GetMoveSpeed();
+            up = vehicle->GetMatrix().GetUp();
+            fwd = vehicle->GetMatrix().GetForward();
+            right = vehicle->GetMatrix().GetRight();
             errX = errY = errH = 0.0f;
             curHeading = vehicle->GetHeading();
             diff = targetHeading - curHeading;
@@ -784,58 +810,88 @@ static void SampTickRemoteVehicles(unsigned long long now)
                 diff -= 6.2831853f;
             while (diff < -3.14159265f)
                 diff += 6.2831853f;
-            turningAround = fabsf(diff) > 1.04719755f;
         }
-        float traceSpeedReq = 0.0f;
-        float steer = diff * 2.0f;
-        if (steer > 0.5f)
-            steer = 0.5f;
-        else if (steer < -0.5f)
-            steer = -0.5f;
-        // Turn speed is per 50 Hz step: 0.20 is about 10 rad/s, so a 180 degree
-        // waypoint flip takes about 0.3 s and shows wheel and body motion.
-        float yawRate = diff * 0.25f;
-        float yawLimit = turningAround ? 0.20f : 0.16f;
-        if (yawRate > yawLimit)
-            yawRate = yawLimit;
-        else if (yawRate < -yawLimit)
-            yawRate = -yawLimit;
-        if (turningAround)
+        // Target speed follows the server velocity. A negative target means
+        // the server car is reversing; its velocity points behind its heading.
+        float srvVx = sampVehicleTargetVel[i][0];
+        float srvVy = sampVehicleTargetVel[i][1];
+        float srvSpeed = sqrtf(srvVx * srvVx + srvVy * srvVy) * 50.0f;
+        float srvFwdX = -sinf(targetHeading);
+        float srvFwdY = cosf(targetHeading);
+        float srvSigned = (srvVx * srvFwdX + srvVy * srvFwdY) * 50.0f;
+        bool reversing = srvSigned < -0.2f;
+        float targetSpeed = reversing ? -srvSpeed : srvSpeed;
+        float curSpeed = (localSpeed.x * fwd.x + localSpeed.y * fwd.y) * 50.0f;
+        // Pure pursuit: aim a little ahead on the server path and steer the
+        // front wheels toward it within the car's steering lock.
+        float leadSteps = 10.0f;  // 0.2 s
+        float aimX = tgtX + srvVx * leadSteps;
+        float aimY = tgtY + srvVy * leadSteps;
+        float dx = aimX - localPos.x;
+        float dy = aimY - localPos.y;
+        float dist = sqrtf(dx * dx + dy * dy);
+        float xLocal = dx * right.x + dy * right.y;
+        float yLocal = dx * fwd.x + dy * fwd.y;
+        float look = dist > 4.0f ? dist : 4.0f;
+        float steerLock = vehicle->pHandling->fSteeringLock * degToRad;
+        if (steerLock < 0.1f)
+            steerLock = 0.1f;
+        float maxSteer = steerLock * 0.9f;
+        float alpha = reversing ? atan2f(-xLocal, -yLocal) : atan2f(xLocal, yLocal);
+        float desiredSteer;
+        if (fabsf(alpha) > 1.5707963f)
+            desiredSteer = alpha >= 0.0f ? -maxSteer : maxSteer;
+        else
         {
-            // The server flipped the heading 180 degrees in one packet (the
-            // NPC turns around at a waypoint). Hold the car still and turn in
-            // place, so it does not slide backward while facing the old way.
-            vehicle->SetMoveSpeed(0.0f, 0.0f, localSpeed.z);
+            float length =
+                vehicle->GetColModel().GetBoundBoxMax().y - vehicle->GetColModel().GetBoundBoxMin().y;
+            float wheelBase = length * 0.6f;
+            if (wheelBase < 1.5f)
+                wheelBase = 1.5f;
+            else if (wheelBase > 4.5f)
+                wheelBase = 4.5f;
+            desiredSteer = -atan2f(2.0f * wheelBase * sinf(alpha), look);
+        }
+        if (desiredSteer > maxSteer)
+            desiredSteer = maxSteer;
+        else if (desiredSteer < -maxSteer)
+            desiredSteer = -maxSteer;
+        // Smooth the steering like the local player's steering input.
+        float steerSet = sampVehicleSteerAngle[i] + (desiredSteer - sampVehicleSteerAngle[i]) * 0.25f;
+        if (steerSet > maxSteer)
+            steerSet = maxSteer;
+        else if (steerSet < -maxSteer)
+            steerSet = -maxSteer;
+        sampVehicleSteerAngle[i] = steerSet;
+        // Gas and brake keep the car at the server speed. No handbrake.
+        float gas = 0.0f;
+        float brake = 0.0f;
+        float speedErr = targetSpeed - curSpeed;
+        if (reversing)
+        {
+            if (speedErr < -0.2f)
+                gas = speedErr * 0.5f;
+            else if (speedErr > 0.2f)
+                brake = speedErr * 0.4f;
         }
         else
         {
-            // Small position correction gives rolling acceleration instead of
-            // teleporting on each packet.
-            float corrX = errX * 0.15f;
-            float corrY = errY * 0.15f;
-            float corrMag = sqrtf(corrX * corrX + corrY * corrY);
-            if (corrMag > 0.5f)
-            {
-                corrX *= 0.5f / corrMag;
-                corrY *= 0.5f / corrMag;
-            }
-            float vx = sampVehicleTargetVel[i][0] + corrX;
-            float vy = sampVehicleTargetVel[i][1] + corrY;
-            float speed = sqrtf(vx * vx + vy * vy);
-            traceSpeedReq = speed;
-            if (speed > 1.5f)
-            {
-                vx *= 1.5f / speed;
-                vy *= 1.5f / speed;
-            }
-            vehicle->SetMoveSpeed(vx, vy, localSpeed.z);
+            if (speedErr > 0.2f)
+                gas = speedErr * 0.5f;
+            else if (speedErr < -0.2f)
+                brake = -speedErr * 0.4f;
         }
-        vehicle->SetTurnSpeed(0.0f, 0.0f, yawRate);
-        vehicle->SetSteerAngle(steer);
+        if (gas > 1.0f)
+            gas = 1.0f;
+        else if (gas < -1.0f)
+            gas = -1.0f;
+        if (brake > 1.0f)
+            brake = 1.0f;
         // Keep the remote car off the car AI and out of player input code.
         vehicle->SetStatus(STATUS_PLAYER);
-        vehicle->SetGasPedal(0.0f);
-        vehicle->SetBrakePedal(0.0f);
+        vehicle->SetSteerAngle(steerSet);
+        vehicle->SetGasPedal(gas);
+        vehicle->SetBrakePedal(brake);
         vehicle->SetIsHandbrakeOn(false);
 
         if (newSync || now >= sampVehicleTraceNextMs[i])
@@ -843,19 +899,14 @@ static void SampTickRemoteVehicles(unsigned long long now)
             sampVehicleTraceNextMs[i] = now + 100;
             CVector appliedPos = vehicle->GetPosition();
             float appliedHeading = vehicle->GetHeading();
-            float appliedTurn = appliedHeading - curHeading;
-            while (appliedTurn > 3.14159265f)
-                appliedTurn -= 6.2831853f;
-            while (appliedTurn < -3.14159265f)
-                appliedTurn += 6.2831853f;
-            char line[640];
+            char line[700];
             snprintf(line, sizeof(line),
                      "veh-apply t=%llu id=%d snap=%s tgt=(%.4f,%.4f,%.4f) tgtHdg=%.2f localPos=(%.4f,%.4f,%.4f) "
-                     "localHdg=%.2f hdgDiff=%.4f turn=%.4f yawRate=%.4f steer=%.4f speedReq=%.4f localVel=(%.4f,%.4f,%.4f) "
-                     "keys=%u sync=%u",
+                     "localHdg=%.2f hdgDiff=%.4f steerCmd=%.4f steerSet=%.4f tgtSpeed=%.3f curSpeed=%.3f gas=%.3f "
+                     "brake=%.3f localVel=(%.4f,%.4f,%.4f) keys=%u sync=%u",
                      now, i, traceSnap, tgtX, tgtY, tgtZ, sampVehicleAngle[i], appliedPos.x, appliedPos.y, appliedPos.z,
-                     appliedHeading / degToRad, diff, appliedTurn, yawRate, steer, traceSpeedReq, localSpeed.x,
-                     localSpeed.y, localSpeed.z, (unsigned)info.keys, info.syncCount);
+                     appliedHeading / degToRad, diff, desiredSteer, steerSet, targetSpeed, curSpeed, gas, brake,
+                     localSpeed.x, localSpeed.y, localSpeed.z, (unsigned)info.keys, info.syncCount);
             SampVehTrace(line);
         }
 
@@ -955,6 +1006,8 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                     if (oldVehicle->pDriver == slot)
                         oldVehicle->SetDriver(NULL);
                     oldVehicle->RemovePassenger(slot);
+                    if (!actors)
+                        CCarEnterExit::RemoveCarSitAnim(*slot);
                     slot->m_pMyVehicle = NULL;
                     slot->m_nPedFlags.bInVehicle = false;
                 }
@@ -1054,6 +1107,10 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 slot->m_nPedFlags.bInVehicle = true;
                 slot->SetPedState(PED_DRIVING);
                 slot->SetUsesCollision(false);
+                // Put the ped in the sitting pose. Without this the ped keeps
+                // the standing pose and its head pokes through the car roof.
+                CCarEnterExit::AddInCarAnim(*veh, slot, true);
+                slot->m_nPedFlags.bRenderPedInCar = true;
                 slot->GetPedIntelligence()->AddTaskDefault(new CTaskSimpleCarDrive(veh, NULL, true), true);
             }
             // Let the car drive task place the ped on the seat and play the
@@ -1073,6 +1130,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 slot->m_pMyVehicle = NULL;
             }
             slot->m_nPedFlags.bInVehicle = false;
+            CCarEnterExit::RemoveCarSitAnim(*slot);
             slot->SetPedState(PED_IDLE);
             slot->SetUsesCollision(true);
             slot->GetPedIntelligence()->AddTaskDefault(
@@ -1737,6 +1795,7 @@ static void PortSampTick(void)
     static int loggedPhase = -1;
     static bool loggedPolicy = false;
     static int lastWantedLevel = 0;
+    static unsigned int lastWantedSerial = 0;
     static int lastPedState = -1;
     static int lastAlive = -1;
     static unsigned long long lastDiag = 0;
@@ -1860,12 +1919,20 @@ static void PortSampTick(void)
 
             SampTickLocalFeatures(ped, u);
 
+            if (u.wantedSerial != lastWantedSerial)
+            {
+                lastWantedSerial = u.wantedSerial;
+                ped->GetPlayerWanted()->SetWantedLevelFromServer(u.wantedLevel);
+                char line[128];
+                snprintf(line, sizeof(line), "server wanted level -> %d", u.wantedLevel);
+                SampLog(line);
+            }
+
             int wantedLevel = (int)ped->GetWantedLevel();
             if (wantedLevel != lastWantedLevel)
             {
                 char line[160];
-                snprintf(line, sizeof(line), "wanted level: %d -> %d (local ped; no server wanted RPC used)",
-                         lastWantedLevel, wantedLevel);
+                snprintf(line, sizeof(line), "wanted level: %d -> %d", lastWantedLevel, wantedLevel);
                 SampLog(line);
                 lastWantedLevel = wantedLevel;
             }
@@ -1940,6 +2007,7 @@ static void PortSampTick(void)
         // (wanted level, streaming, camera). Hide it until the server sets it.
         CPlayerPed::DeactivatePlayerPed(0);
         sampPedActive = false;
+        lastWantedSerial = 0;
         lastTeleport = 0;
         lastSkin = 0;
         lastPedState = -1;

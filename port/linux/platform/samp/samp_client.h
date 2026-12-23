@@ -308,6 +308,7 @@ public:
     float GetLocalAngle() const { return localAngle_; }
     float GetLocalHealth() const { return localHealth_; }
     float GetLocalArmour() const { return localArmour_; }
+    int GetLocalWantedLevel() const { return localWantedLevel_; }
     int GetInterior() const { return localInterior_; }
     int GetCameraMode() const { return cameraMode_; }  // 0 none, 1 fixed, 2 behind
     void GetCameraPos(float out[3]) const
@@ -339,6 +340,7 @@ public:
     unsigned int GetSpawnSerial() const { return spawnSerial_; }
     unsigned int GetHealthSerial() const { return healthSerial_; }
     unsigned int GetArmourSerial() const { return armourSerial_; }
+    unsigned int GetWantedSerial() const { return wantedSerial_; }
     unsigned int GetControllableSerial() const { return controllableSerial_; }
     unsigned int GetGravitySerial() const { return gravitySerial_; }
     unsigned int GetVelocitySerial() const { return velocitySerial_; }
@@ -413,6 +415,7 @@ private:
     static void OnRpcSetPlayerFacingAngle(RakNet::RPCParameters* params, void* extra);
     static void OnRpcSetPlayerHealth(RakNet::RPCParameters* params, void* extra);
     static void OnRpcSetPlayerArmour(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcSetPlayerWantedLevel(RakNet::RPCParameters* params, void* extra);
     static void OnRpcSetPlayerSkin(RakNet::RPCParameters* params, void* extra);
     static void OnRpcSetPlayerInterior(RakNet::RPCParameters* params, void* extra);
     static void OnRpcSetCameraPos(RakNet::RPCParameters* params, void* extra);
@@ -489,6 +492,7 @@ private:
     void HandleSetPlayerFacingAngle(RakNet::RPCParameters* params);
     void HandleSetPlayerHealth(RakNet::RPCParameters* params);
     void HandleSetPlayerArmour(RakNet::RPCParameters* params);
+    void HandleSetPlayerWantedLevel(RakNet::RPCParameters* params);
     void HandleSetPlayerSkin(RakNet::RPCParameters* params);
     void HandleSetPlayerInterior(RakNet::RPCParameters* params);
     void HandleSetCameraPos(RakNet::RPCParameters* params);
@@ -602,6 +606,7 @@ private:
     float localAngle_;
     float localHealth_;
     float localArmour_;
+    int localWantedLevel_;
     int localInterior_;
     int cameraMode_;
     float cameraPos_[3];
@@ -624,6 +629,7 @@ private:
     unsigned int spawnSerial_;
     unsigned int healthSerial_;
     unsigned int armourSerial_;
+    unsigned int wantedSerial_;
     unsigned int controllableSerial_;
     unsigned int gravitySerial_;
     unsigned int weaponSerial_;
