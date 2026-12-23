@@ -179,7 +179,7 @@ public ClearHitCooldown(i)
     return 1;
 }
 
-public OnNPCDeath(npcid, killerid, reason)
+public OnNPCDeath(npcid, killerid, WEAPON:reason)
 {
     new idx = -1;
     for (new i = 0; i < 3; i++)
