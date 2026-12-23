@@ -25,7 +25,7 @@ new const gCarModel[TEST_CAR_COUNT] = {
 };
 
 new const Float:gCarPos[TEST_CAR_COUNT][4] = {
-    {-1290.0, 2521.0, 87.05, 0.0},
+    {-1280.0, 2504.0, 87.05, 0.0},
     {-1283.0, 2521.0, 87.05, 0.0}
 };
 
@@ -60,7 +60,10 @@ new const Float:gNpcWaypoints[TEST_NPC_COUNT][2][3] = {
     {{-1289.0, 2512.0, 87.05}, {-1289.0, 2505.0, 87.05}},
     {{-1286.0, 2504.0, 87.05}, {-1286.0, 2511.0, 87.05}},
     {{-1283.0, 2512.0, 87.05}, {-1283.0, 2505.0, 87.05}},
-    {{-1290.0, 2504.0, 87.05}, {-1290.0, 2520.0, 87.05}}
+    // Keep the car on open sand. The old lane at x=-1290 crossed the stone
+    // wall north of y=2514; open.mp NPC driving is kinematic and went through
+    // it. This lane is clear of the walls and of the walking NPC lanes.
+    {{-1280.0, 2504.0, 87.05}, {-1280.0, 2512.0, 87.05}}
 };
 
 new gNpcs[TEST_NPC_COUNT];
