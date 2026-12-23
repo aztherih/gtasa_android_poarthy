@@ -29,6 +29,7 @@ import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 
@@ -66,8 +67,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private EditText sampNickView;
     private EditText sampPasswordView;
     private EditText sampMessageView;
-    private AlertDialog sampPasswordDialog;
-    private boolean sampPasswordPromptDone;
+    private boolean sampJoinPasswordReturned;
     private boolean sampPolling;
     private AlertDialog sampLogDialog;
     private TextView sampLogView;
@@ -144,8 +144,17 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             String status = nativeSampGetStatus();
             if (sampStatusView != null)
                 sampStatusView.setText(status);
-            if ("SA-MP: server password required".equals(status))
-                maybeShowSampPasswordPrompt();
+            if (("SA-MP: server join password required".equals(status)
+                    || "SA-MP: server join password rejected".equals(status))
+                    && !sampJoinPasswordReturned) {
+                sampJoinPasswordReturned = true;
+                boolean rejected = "SA-MP: server join password rejected".equals(status);
+                Toast.makeText(this, rejected
+                        ? "Join password rejected. Fix it in the launcher. Clear it for open servers."
+                        : "This server needs a join password. Enter it in the launcher.",
+                        Toast.LENGTH_LONG).show();
+                finish();
+            }
             if (sampStatusBadge != null) {
                 String badge = phase == 0 ? "SA-MP: offline"
                         : phase == 1 ? "SA-MP: connecting..."
@@ -393,7 +402,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             final int port = getIntent().getIntExtra("samp_port", 7777);
             if (host != null && nick != null && !host.isEmpty() && !nick.isEmpty()) {
                 sampAutoConnected = true;
-                sampPasswordPromptDone = false;
                 sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick, password), 2000);
             }
         }
@@ -534,7 +542,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         box.addView(sampNickView);
 
         sampPasswordView = new EditText(this);
-        sampPasswordView.setHint("Server join password (optional)");
+        sampPasswordView.setHint("Join password (locked servers only)");
         sampPasswordView.setSingleLine(true);
         sampPasswordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         sampPasswordView.setText(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""));
@@ -569,7 +577,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     .putString(LauncherSettings.KEY_SAMP_NICK, nick)
                     .putString(LauncherSettings.KEY_SAMP_PASSWORD, password)
                     .apply();
-            sampPasswordPromptDone = false;
             nativeSampConnect(host, port, nick, password);
             sampStatusView.setText(nativeSampGetStatus());
         });
@@ -639,48 +646,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         sampDialog.setOnDismissListener(dialog -> sampDialog = null);
         sampDialog.show();
         startSampPolling();
-    }
-
-    private void maybeShowSampPasswordPrompt() {
-        if (sampPasswordPromptDone || (sampPasswordDialog != null && sampPasswordDialog.isShowing()))
-            return;
-        SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
-        final String host = prefs.getString(LauncherSettings.KEY_SAMP_HOST, "");
-        final int port = prefs.getInt(LauncherSettings.KEY_SAMP_PORT, 7777);
-        final String nick = prefs.getString(LauncherSettings.KEY_SAMP_NICK, "");
-        if (host.isEmpty() || nick.isEmpty())
-            return;
-        float density = getResources().getDisplayMetrics().density;
-        int pad = (int) (12 * density);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, pad, pad, pad);
-        EditText input = new EditText(this);
-        input.setHint("Password");
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(input);
-        sampPasswordDialog = new AlertDialog.Builder(this)
-                .setTitle("Server password")
-                .setMessage("This server needs a password before you can join. The login dialog inside the game is separate.")
-                .setView(box)
-                .setPositiveButton("Connect", (dialog, which) -> {
-                    String password = input.getText().toString();
-                    prefs.edit().putString(LauncherSettings.KEY_SAMP_PASSWORD, password).apply();
-                    sampPasswordPromptDone = false;
-                    sampPasswordDialog = null;
-                    nativeSampConnect(host, port, nick, password);
-                })
-                .setNegativeButton("Cancel", (dialog, which) -> {
-                    sampPasswordPromptDone = true;
-                    sampPasswordDialog = null;
-                })
-                .create();
-        sampPasswordDialog.setOnDismissListener(dialog -> {
-            if (sampPasswordDialog == dialog)
-                sampPasswordDialog = null;
-        });
-        sampPasswordDialog.show();
     }
 
     private void startSampPolling() {

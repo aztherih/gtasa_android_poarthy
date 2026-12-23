@@ -147,6 +147,7 @@ void WriteDynStr32(BitStream& bs, const char* text, size_t len)
 SampClient::SampClient()
     : rak_(NULL)
     , state_(SAMP_STATE_DISCONNECTED)
+    , passwordSent_(false)
     , playerId_(-1)
     , worldHour_(0)
     , worldMinute_(0)
@@ -413,7 +414,8 @@ bool SampClient::Connect(const char* host, unsigned short port, const char* nick
                                         this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_UpdateScoresPingsIPs, &SampClient::OnRpcScoresPings, this);
 
-    if (password != NULL && *password != 0)
+    passwordSent_ = password != NULL && *password != 0;
+    if (passwordSent_)
         rak_->SetPassword(password);
 
     ResetWorldState();
@@ -501,8 +503,8 @@ void SampClient::Process()
             Fail("banned from the server");
             break;
         case ID_INVALID_PASSWORD:
-            Log("packet: ID_INVALID_PASSWORD");
-            Fail("server password required");
+            Log("packet: ID_INVALID_PASSWORD (password sent=%s)", passwordSent_ ? "yes" : "no");
+            Fail(passwordSent_ ? "server join password rejected" : "server join password required");
             break;
         case SAMP_PACKET_PlayerSync:
         {

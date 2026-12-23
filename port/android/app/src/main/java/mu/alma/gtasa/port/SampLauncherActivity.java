@@ -116,6 +116,12 @@ public class SampLauncherActivity extends Activity {
         passwordView = edit(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""), "Join password", false);
         passwordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(passwordView);
+        TextView joinNote = new TextView(this);
+        joinNote.setText("Only for servers with a join password. Not the in-game login password.");
+        joinNote.setTextColor(0xFF9CC4E4);
+        joinNote.setTextSize(11);
+        joinNote.setPadding(0, (int) (2 * density), 0, 0);
+        root.addView(joinNote);
 
         root.addView(label("Source game folder (for the first setup)"));
         sourceView = edit(prefs.getString(LauncherSettings.KEY_DIR, DEFAULT_SOURCE), "GTA-SA folder", false);

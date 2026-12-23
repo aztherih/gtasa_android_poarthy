@@ -565,6 +565,7 @@ private:
 
     RakNet::RakClientInterface* rak_;
     SampState state_;
+    bool passwordSent_;
     char nickname_[SAMP_MAX_PLAYER_NAME + 1];
     char lastError_[128];
     char serverName_[65];
