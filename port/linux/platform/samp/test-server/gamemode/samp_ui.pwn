@@ -92,9 +92,9 @@ public OnPlayerSpawn(playerid)
     return 1;
 }
 
-public OnPlayerDialogResponse(playerid, dialogid, response, listitem, inputtext[])
+public OnDialogResponse(playerid, dialogid, response, listitem, inputtext[])
 {
-    printf(LOG_TAG "OnPlayerDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
+    printf(LOG_TAG "OnDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
         response, listitem, inputtext);
     if (dialogid == DIALOG_MAIN)
     {
@@ -103,28 +103,40 @@ public OnPlayerDialogResponse(playerid, dialogid, response, listitem, inputtext[
         switch (listitem)
         {
             case 0:
+            {
                 GameTextForPlayer(playerid, "Server game text", 3000, 3);
+            }
             case 1:
+            {
                 ShowPlayerDialog(playerid, DIALOG_INPUT, DIALOG_STYLE_INPUT, "Server input",
                     "Type a short message.", "Send", "Cancel");
+            }
             case 2:
+            {
                 ResetPlayerWeapons(playerid);
                 GivePlayerWeapon(playerid, WEAPON_DEAGLE, 50);
                 GivePlayerWeapon(playerid, WEAPON_SHOTGUN, 30);
                 SetPlayerArmedWeapon(playerid, WEAPON_DEAGLE);
                 ApplyAnimation(playerid, "PED", "IDLE_CHAT", 4.0, 1, 0, 0, 0, 0, 1);
                 GameTextForPlayer(playerid, "Weapons and animation", 2500, 3);
+            }
             case 3:
+            {
                 ShowPlayerDialog(playerid, DIALOG_LIST, DIALOG_STYLE_LIST, "Server list",
                     "First item\nSecond item\nThird item", "Choose", "Back");
+            }
             case 4:
+            {
                 SetPlayerCheckpoint(playerid, -1290.0, 2508.0, 87.5, 3.0);
                 gCheckpointActive = 1;
                 SendClientMessage(playerid, 0xFFFFFFFF, "Checkpoint set at the sand.");
+            }
             case 5:
+            {
                 gVehicleLocked = !gVehicleLocked;
                 SetVehicleParamsEx(gCar, 1, 1, 0, gVehicleLocked, 0, 0, 0);
                 GameTextForPlayer(playerid, gVehicleLocked ? "Car locked" : "Car unlocked", 2500, 3);
+            }
         }
     }
     else if (dialogid == DIALOG_INPUT)

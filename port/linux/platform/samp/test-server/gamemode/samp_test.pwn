@@ -400,29 +400,39 @@ public OnPlayerCommandText(playerid, cmdtext[])
     return 0;
 }
 
-public OnPlayerDialogResponse(playerid, dialogid, response, listitem, inputtext[])
+public OnDialogResponse(playerid, dialogid, response, listitem, inputtext[])
 {
-    printf(LOG_TAG "OnPlayerDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
+    printf(LOG_TAG "OnDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
         response, listitem, inputtext);
     if (dialogid == TEST_UI_DIALOG && response)
     {
         switch (listitem)
         {
             case 0:
+            {
                 GameTextForPlayer(playerid, "Server game text", 3000, 3);
+            }
             case 1:
+            {
                 ResetPlayerWeapons(playerid);
                 GivePlayerWeapon(playerid, WEAPON_DEAGLE, 50);
                 SetPlayerArmedWeapon(playerid, WEAPON_DEAGLE);
                 ApplyAnimation(playerid, "PED", "IDLE_CHAT", 4.0, 1, 0, 0, 0, 0, 1);
+            }
             case 2:
+            {
                 SetPlayerCheckpoint(playerid, -1292.0, 2508.0, 87.5, 3.0);
+            }
             case 3:
+            {
                 if (gCarCount > 0)
                     SetVehicleParamsEx(gCars[0], 1, 1, 0, 1, 0, 0, 0);
+            }
             case 4:
+            {
                 if (gCarCount > 0)
                     SetVehicleParamsEx(gCars[0], 1, 1, 0, 0, 0, 0, 0);
+            }
         }
     }
     return 1;

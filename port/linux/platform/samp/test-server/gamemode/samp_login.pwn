@@ -58,9 +58,9 @@ public OnPlayerRequestClass(playerid, classid)
     return 1;
 }
 
-public OnPlayerDialogResponse(playerid, dialogid, response, listitem, inputtext[])
+public OnDialogResponse(playerid, dialogid, response, listitem, inputtext[])
 {
-    printf(LOG_TAG "OnPlayerDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
+    printf(LOG_TAG "OnDialogResponse: player=%d dialog=%d response=%d item=%d text='%s'", playerid, dialogid,
         response, listitem, inputtext);
     if (dialogid == DIALOG_LOGIN)
     {
@@ -87,8 +87,10 @@ public OnPlayerDialogResponse(playerid, dialogid, response, listitem, inputtext[
                 ShowPlayerDialog(playerid, DIALOG_INFO, DIALOG_STYLE_MSGBOX, "Info",
                     "You are logged in to the login test server.", "OK", "");
             case 1:
+            {
                 gLogged[playerid] = 0;
                 ShowLogin(playerid);
+            }
             case 2:
                 SendClientMessage(playerid, 0xFFFFFFFF, "Menu closed.");
         }
