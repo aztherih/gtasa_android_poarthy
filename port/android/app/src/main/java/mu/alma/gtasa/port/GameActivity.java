@@ -64,6 +64,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private EditText sampHostView;
     private EditText sampPortView;
     private EditText sampNickView;
+    private EditText sampPasswordView;
     private EditText sampMessageView;
     private AlertDialog sampPasswordDialog;
     private boolean sampPasswordPromptDone;
@@ -385,11 +386,15 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         if (!sampAutoConnected && getIntent() != null) {
             final String host = getIntent().getStringExtra("samp_host");
             final String nick = getIntent().getStringExtra("samp_nick");
+            String intentPassword = getIntent().getStringExtra("samp_password");
+            if (intentPassword == null)
+                intentPassword = prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, "");
+            final String password = intentPassword;
             final int port = getIntent().getIntExtra("samp_port", 7777);
             if (host != null && nick != null && !host.isEmpty() && !nick.isEmpty()) {
                 sampAutoConnected = true;
                 sampPasswordPromptDone = false;
-                sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick, ""), 2000);
+                sampHandler.postDelayed(() -> nativeSampConnect(host, port, nick, password), 2000);
             }
         }
         startSampPolling();
@@ -528,6 +533,13 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         sampNickView.setText(prefs.getString(LauncherSettings.KEY_SAMP_NICK, "Player"));
         box.addView(sampNickView);
 
+        sampPasswordView = new EditText(this);
+        sampPasswordView.setHint("Server join password (optional)");
+        sampPasswordView.setSingleLine(true);
+        sampPasswordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        sampPasswordView.setText(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""));
+        box.addView(sampPasswordView);
+
         sampStatusView = new TextView(this);
         sampStatusView.setTextSize(12);
         sampStatusView.setText(nativeSampGetStatus());
@@ -541,6 +553,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         connectButton.setOnClickListener(v -> {
             String host = sampHostView.getText().toString().trim();
             String nick = sampNickView.getText().toString().trim();
+            String password = sampPasswordView != null ? sampPasswordView.getText().toString() : "";
             int port = 7777;
             try {
                 port = Integer.parseInt(sampPortView.getText().toString().trim());
@@ -554,9 +567,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     .putString(LauncherSettings.KEY_SAMP_HOST, host)
                     .putInt(LauncherSettings.KEY_SAMP_PORT, port)
                     .putString(LauncherSettings.KEY_SAMP_NICK, nick)
+                    .putString(LauncherSettings.KEY_SAMP_PASSWORD, password)
                     .apply();
             sampPasswordPromptDone = false;
-            nativeSampConnect(host, port, nick, "");
+            nativeSampConnect(host, port, nick, password);
             sampStatusView.setText(nativeSampGetStatus());
         });
         Button disconnectButton = new Button(this);
@@ -651,9 +665,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 .setMessage("This server needs a password before you can join. The login dialog inside the game is separate.")
                 .setView(box)
                 .setPositiveButton("Connect", (dialog, which) -> {
+                    String password = input.getText().toString();
+                    prefs.edit().putString(LauncherSettings.KEY_SAMP_PASSWORD, password).apply();
                     sampPasswordPromptDone = false;
                     sampPasswordDialog = null;
-                    nativeSampConnect(host, port, nick, input.getText().toString());
+                    nativeSampConnect(host, port, nick, password);
                 })
                 .setNegativeButton("Cancel", (dialog, which) -> {
                     sampPasswordPromptDone = true;
@@ -850,10 +866,12 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         buttonRow.setGravity(Gravity.END);
         final String first = button1 == null || button1.isEmpty() ? "OK" : button1;
         final String second = button2 == null || button2.isEmpty() ? "" : button2;
+        // open.mp expects listitem -1 for input, password and message dialogs.
+        final int defaultListItem = (style == 2 || style == 4 || style == 5) ? 0 : -1;
         if (!second.isEmpty()) {
             Button cancel = makeDialogButton(second, v -> {
                 sampServerDialogAnswered = true;
-                nativeSampSendDialogResponse(dialogId, 0, 0,
+                nativeSampSendDialogResponse(dialogId, 0, defaultListItem,
                         input != null ? input.getText().toString() : "");
                 if (sampServerDialog != null)
                     sampServerDialog.dismiss();
@@ -863,7 +881,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         }
         Button ok = makeDialogButton(first, v -> {
             sampServerDialogAnswered = true;
-            nativeSampSendDialogResponse(dialogId, 1, 0,
+            nativeSampSendDialogResponse(dialogId, 1, defaultListItem,
                     input != null ? input.getText().toString() : "");
             if (sampServerDialog != null)
                 sampServerDialog.dismiss();
@@ -883,7 +901,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         });
         sampServerDialog.setOnDismissListener(dialog -> {
             if (!sampServerDialogAnswered)
-                nativeSampSendDialogResponse(dialogId, 0, 0, "");
+                nativeSampSendDialogResponse(dialogId, 0, defaultListItem, "");
             sampServerDialog = null;
         });
         sampServerDialog.show();

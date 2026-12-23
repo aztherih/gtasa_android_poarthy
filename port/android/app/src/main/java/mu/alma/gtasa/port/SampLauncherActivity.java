@@ -50,6 +50,7 @@ public class SampLauncherActivity extends Activity {
     private EditText hostView;
     private EditText portView;
     private EditText nickView;
+    private EditText passwordView;
     private TextView statusView;
     private TextView progressView;
     private Button playButton;
@@ -61,9 +62,6 @@ public class SampLauncherActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
-        // The old launcher saved a server-access password. Login passwords are
-        // entered in the server dialog, so remove the old saved value.
-        prefs.edit().remove("samp_password").apply();
         buildUi();
     }
 
@@ -113,6 +111,11 @@ public class SampLauncherActivity extends Activity {
         root.addView(label("Nickname"));
         nickView = edit(prefs.getString(LauncherSettings.KEY_SAMP_NICK, "Player"), "Nickname", false);
         root.addView(nickView);
+
+        root.addView(label("Server join password (optional)"));
+        passwordView = edit(prefs.getString(LauncherSettings.KEY_SAMP_PASSWORD, ""), "Join password", false);
+        passwordView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(passwordView);
 
         root.addView(label("Source game folder (for the first setup)"));
         sourceView = edit(prefs.getString(LauncherSettings.KEY_DIR, DEFAULT_SOURCE), "GTA-SA folder", false);
@@ -415,6 +418,7 @@ public class SampLauncherActivity extends Activity {
         }
         String host = hostView.getText().toString().trim();
         String nick = nickView.getText().toString().trim();
+        String password = passwordView != null ? passwordView.getText().toString() : "";
         int port = 7777;
         try {
             port = Integer.parseInt(portView.getText().toString().trim());
@@ -433,11 +437,13 @@ public class SampLauncherActivity extends Activity {
                 .putString(LauncherSettings.KEY_SAMP_HOST, host)
                 .putInt(LauncherSettings.KEY_SAMP_PORT, port)
                 .putString(LauncherSettings.KEY_SAMP_NICK, nick)
+                .putString(LauncherSettings.KEY_SAMP_PASSWORD, password)
                 .apply();
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra("samp_host", host);
         intent.putExtra("samp_port", port);
         intent.putExtra("samp_nick", nick);
+        intent.putExtra("samp_password", password);
         startActivity(intent);
     }
 }
