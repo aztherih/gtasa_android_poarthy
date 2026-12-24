@@ -260,7 +260,8 @@ public NpcCarHitCheck()
         NPC_GetPos(gNpcs[i], nx, ny, nz);
         new Float:dx = cx - nx;
         new Float:dy = cy - ny;
-        if (dx * dx + dy * dy < 3.0)
+        // The car body is larger than a person, so use a 3 m radius.
+        if (dx * dx + dy * dy < 9.0)
         {
             new Float:oldHealth = NPC_GetHealth(gNpcs[i]);
             new Float:health = oldHealth - 34.0;
