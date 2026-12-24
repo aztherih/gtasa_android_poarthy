@@ -94,7 +94,10 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - Server script only. No client edit needed.
 
 ## Next
-- Push, cancel push CI, start `samp_npc_car` server run, report address.
+- [x] Pushed commit `acccb4813` to `samp-client` on token URL; push CI cancelled.
+- [x] Server run `51612365544` started at `100.126.225.20:7777`,
+  `samp_npc_car`, 30 min, started 2026-12-24T15:14:45Z.
+- Client code is unchanged, so the device needs no new APK (use APK 98).
 - User to test: Turismo entry, bike circles in view, walker stays alive on the
   NPC car loop, real-contact kill with the Turismo, and no kill at 2.9 m.
 - Open point: dead remote ped in a vehicle does not fall while it stays in the car.
