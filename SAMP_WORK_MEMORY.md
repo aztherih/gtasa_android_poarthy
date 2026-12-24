@@ -106,3 +106,7 @@ Remote NPC death and fall must come only from the server, like the stock client.
   NPC car loop, real-contact kill with the Turismo, and no kill at 2.9 m.
 - Open point: dead remote ped in a vehicle does not fall while it stays in the car.
 - Open point: two NPC types (killable vs never killed) are not added yet.
+- Run `51621412600` ended with 0 `npc-car hit` lines, 0 death lines, 451 walk
+  route logs, 2888 bike route logs.
+- Server run `51628349854` started 2026-12-24T16:49:43Z, `samp_npc_car`,
+  30 min, address `100.126.225.20:7777`. Probe step passed.
