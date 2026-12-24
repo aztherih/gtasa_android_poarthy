@@ -3,6 +3,11 @@
 // and leaves an empty Turismo near the spawn for the player. A fourth NPC
 // walks on foot. When a moving vehicle body touches a standing NPC, the server
 // applies the damage and the death; the client only displays the server state.
+//
+// Two NPC types:
+//   killable     - takes vehicle damage and can die (the standing target NPC).
+//   never-killed - invulnerable, takes no vehicle damage and never dies
+//                  (the walker and the vehicle NPCs).
 
 #include <open.mp>
 
@@ -12,6 +17,22 @@
 #define WALK_NPC 2
 #define BIKE_NPC 3
 #define NPC_COUNT 4
+
+#define NPC_TYPE_KILLABLE 0
+#define NPC_TYPE_NEVER_KILLED 1
+
+new const gNpcType[NPC_COUNT] = {
+    NPC_TYPE_NEVER_KILLED, // CAR_NPC: driver
+    NPC_TYPE_KILLABLE,     // TARGET_NPC: standing target
+    NPC_TYPE_NEVER_KILLED, // WALK_NPC: walker
+    NPC_TYPE_NEVER_KILLED  // BIKE_NPC: rider
+};
+new const gNpcTypeName[NPC_COUNT][] = {
+    "never-killed",
+    "killable",
+    "never-killed",
+    "never-killed"
+};
 
 // Face south toward the open sand: the old lane at x=-1290 crossed the stone
 // wall north of y=2514, so the vehicles and the walker use open sand south of it.
@@ -141,6 +162,7 @@ public OnNPCSpawn(npcid)
     {
         gNpcSpawned[CAR_NPC] = 1;
         NPC_SetSkin(npcid, 29);
+        NPC_SetInvulnerable(npcid, gNpcType[CAR_NPC] == NPC_TYPE_NEVER_KILLED);
         SetPlayerColor(npcid, 0xFF6347FF);
         if (gCar != INVALID_VEHICLE_ID)
         {
@@ -159,13 +181,15 @@ public OnNPCSpawn(npcid)
         gNpcSpawned[TARGET_NPC] = 1;
         NPC_SetSkin(npcid, 29);
         NPC_SetHealth(npcid, 100.0);
+        NPC_SetInvulnerable(npcid, gNpcType[TARGET_NPC] == NPC_TYPE_NEVER_KILLED);
         SetPlayerColor(npcid, 0xFF6347FF);
-        printf(LOG_TAG "target NPC %d spawned with 100 health", npcid);
+        printf(LOG_TAG "target NPC %d spawned with 100 health (type=%s)", npcid, gNpcTypeName[TARGET_NPC]);
     }
     else if (npcid == gNpcs[BIKE_NPC])
     {
         gNpcSpawned[BIKE_NPC] = 1;
         NPC_SetSkin(npcid, 29);
+        NPC_SetInvulnerable(npcid, gNpcType[BIKE_NPC] == NPC_TYPE_NEVER_KILLED);
         SetPlayerColor(npcid, 0xFF6347FF);
         if (gBike != INVALID_VEHICLE_ID)
         {
@@ -182,7 +206,10 @@ public OnNPCSpawn(npcid)
     {
         gNpcSpawned[WALK_NPC] = 1;
         NPC_SetSkin(npcid, 7);
+        NPC_SetHealth(npcid, 100.0);
+        NPC_SetInvulnerable(npcid, gNpcType[WALK_NPC] == NPC_TYPE_NEVER_KILLED);
         SetPlayerColor(npcid, 0xFF6347FF);
+        printf(LOG_TAG "walk NPC %d spawned (type=%s)", npcid, gNpcTypeName[WALK_NPC]);
         NPC_Move(npcid, gWalkNorth[0], gWalkNorth[1], gWalkNorth[2], NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
     }
     return 1;
@@ -345,6 +372,15 @@ public OnPlayerUpdate(playerid)
         NPC_GetPos(gNpcs[i], nx, ny, nz);
         if (!IsPointInVehicleBody(vehicleid, nx, ny))
             continue;
+        if (gNpcType[i] == NPC_TYPE_NEVER_KILLED)
+        {
+            // Never-killed NPCs take no vehicle damage. Log the contact only.
+            gHitCooldown[i] = 1;
+            SetTimerEx("ClearHitCooldown", 700, false, "i", i);
+            printf(LOG_TAG "server hit ignored: player=%d vehicle=%d npc=%d type=never-killed pos=(%.2f,%.2f,%.2f)",
+                playerid, vehicleid, i, nx, ny, nz);
+            continue;
+        }
         new Float:vx, Float:vy, Float:vz;
         GetVehiclePos(vehicleid, vx, vy, vz);
         new Float:dx = vx - nx;
@@ -388,6 +424,15 @@ public NpcCarHitCheck()
         NPC_GetPos(gNpcs[i], nx, ny, nz);
         if (!IsPointInVehicleBody(gCar, nx, ny))
             continue;
+        if (gNpcType[i] == NPC_TYPE_NEVER_KILLED)
+        {
+            // Never-killed NPCs take no vehicle damage. Log the contact only.
+            gHitCooldown[i] = 1;
+            SetTimerEx("ClearHitCooldown", 700, false, "i", i);
+            printf(LOG_TAG "npc-car hit ignored: vehicle=%d npc=%d type=never-killed pos=(%.2f,%.2f,%.2f)",
+                gCar, i, nx, ny, nz);
+            continue;
+        }
         new Float:cx, Float:cy, Float:cz;
         GetVehiclePos(gCar, cx, cy, cz);
         new Float:dx = cx - nx;
@@ -434,7 +479,8 @@ public OnNPCDeath(npcid, killerid, WEAPON:reason)
         if (gNpcs[i] == npcid)
             idx = i;
     }
-    printf(LOG_TAG "OnNPCDeath: npc=%d idx=%d killer=%d reason=%d", npcid, idx, killerid, reason);
+    printf(LOG_TAG "OnNPCDeath: npc=%d idx=%d type=%s killer=%d reason=%d", npcid, idx,
+        idx >= 0 ? gNpcTypeName[idx] : "unknown", killerid, reason);
     return 1;
 }
 
@@ -450,7 +496,8 @@ public TargetTimer()
         NPC_SetPos(gNpcs[TARGET_NPC], -1296.0, 2510.0, 87.05);
         NPC_SetSkin(gNpcs[TARGET_NPC], 29);
         NPC_SetHealth(gNpcs[TARGET_NPC], 100.0);
-        printf(LOG_TAG "target NPC respawned by server");
+        NPC_SetInvulnerable(gNpcs[TARGET_NPC], gNpcType[TARGET_NPC] == NPC_TYPE_NEVER_KILLED);
+        printf(LOG_TAG "target NPC respawned by server (type=%s)", gNpcTypeName[TARGET_NPC]);
     }
     if (gNpcs[WALK_NPC] != INVALID_NPC_ID && NPC_IsValid(gNpcs[WALK_NPC]) && gNpcSpawned[WALK_NPC] && NPC_IsDead(gNpcs[WALK_NPC]))
     {
@@ -459,7 +506,8 @@ public TargetTimer()
         NPC_SetPos(gNpcs[WALK_NPC], gWalkSouth[0], gWalkSouth[1], gWalkSouth[2]);
         NPC_SetSkin(gNpcs[WALK_NPC], 7);
         NPC_SetHealth(gNpcs[WALK_NPC], 100.0);
-        printf(LOG_TAG "walk NPC respawned by server");
+        NPC_SetInvulnerable(gNpcs[WALK_NPC], gNpcType[WALK_NPC] == NPC_TYPE_NEVER_KILLED);
+        printf(LOG_TAG "walk NPC respawned by server (type=%s)", gNpcTypeName[WALK_NPC]);
     }
     return 1;
 }
@@ -477,6 +525,7 @@ public OnPlayerConnect(playerid)
     SendClientMessage(playerid, 0xFFD700FF, "An empty Turismo is near your spawn. Enter it and drive.");
     SendClientMessage(playerid, 0xFFFFFFFF, "Drive a vehicle into a standing NPC. The server applies the damage.");
     SendClientMessage(playerid, 0xFFFFFFFF, "Vehicle hits need real body contact now, as in normal SA-MP.");
+    SendClientMessage(playerid, 0xFFD700FF, "Two NPC types: the standing target NPC can die. The walker is never killed.");
     return 1;
 }
 
@@ -536,8 +585,8 @@ public OnPlayerCommandText(playerid, cmdtext[])
         {
             new Float:x, Float:y, Float:z;
             NPC_GetPos(gNpcs[TARGET_NPC], x, y, z);
-            SendClientMessage(playerid, 0xFFD700FF, "Target NPC at %.2f, %.2f, %.2f health %.0f", x, y, z,
-                NPC_GetHealth(gNpcs[TARGET_NPC]));
+            SendClientMessage(playerid, 0xFFD700FF, "Target NPC at %.2f, %.2f, %.2f health %.0f type=%s", x, y, z,
+                NPC_GetHealth(gNpcs[TARGET_NPC]), gNpcTypeName[TARGET_NPC]);
         }
         return 1;
     }

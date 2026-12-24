@@ -24,14 +24,14 @@
         android:hardwareAccelerated="true"
         android:requestLegacyExternalStorage="true">
 
-        <!-- SA-MP-only launcher: server, nickname and the clean GTASA-SAMP folder. -->
+        <!-- The launcher: multiplayer server, game folder, display, driver and touch settings. -->
         <activity
-            android:name="mu.alma.gtasa.port.SampLauncherActivity"
+            android:name="mu.alma.gtasa.port.GateActivity"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density|smallestScreenSize"
-            android:theme="@android:style/Theme.Material.NoActionBar">
+            android:theme="@style/Theme.Port.Launcher">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

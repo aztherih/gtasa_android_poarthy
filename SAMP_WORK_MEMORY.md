@@ -115,3 +115,27 @@ Remote NPC death and fall must come only from the server, like the stock client.
   gamemode script has no boundary or teleport code and calls `SetPlayerPos` only
   at class select and spawn, so this is the GTA SA world boundary, not the
   server script. No fix needed.
+
+## Changes 2026-12-24 (user approved): launcher restore and two NPC types
+- Restored the previous warm-dusk `GateActivity` launcher from
+  `96e3c0744^`, with `TouchLayoutEditorView` and the `ui/*` helper classes.
+  The manifest now starts `GateActivity` again with `Theme.Port.Launcher`.
+  `SampLauncherActivity` is removed.
+- Added a `MULTIPLAYER` tab as the first tab. It has server address, port,
+  nickname and join password fields (the join password is not saved), plus
+  the SA-MP folder status and a Prepare clean SA-MP folder action. Prepare
+  copies data, models, audio, text, anim, SAMP and stream.ini from the
+  GTA-SA source into the current game folder, and skips movies, saves,
+  user files and PC program files.
+- `PLAY` now checks the base files, SA-MP files, server address and nickname,
+  saves the settings to `launcher.conf` and prefs, and starts `GameActivity`
+  with the `samp_host`, `samp_port`, `samp_nick` and `samp_password` extras.
+- Restored original features: FILES, SAVES & MUSIC, DISPLAY, GRAPHICS, AUDIO,
+  TOUCH CONTROLS (gyro aim, sliders, layout editor), and COMMUNITY.
+- `samp_npc_car.pwn`: added the two NPC types. The standing target NPC
+  (`TARGET_NPC`) is killable. The walker and the vehicle NPCs are never-killed
+  (`NPC_SetInvulnerable`). Vehicle hit checks skip never-killed NPCs and log
+  `server hit ignored` / `npc-car hit ignored` on contact.
+- Gamemode compiles clean with the open.mp Pawn compiler (local check).
+- Android code not compiled locally (no Android SDK on this machine). Next:
+  push, cancel push CI, run the Android workflow, then run the test server.
