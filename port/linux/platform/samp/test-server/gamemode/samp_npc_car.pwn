@@ -133,11 +133,13 @@ public OnNPCSpawn(npcid)
     return 1;
 }
 
+forward NpcCarHitCheck();
 forward NpcCarTick();
 public NpcCarTick()
 {
     if (gNpcs[CAR_NPC] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[CAR_NPC]) || !gNpcSpawned[CAR_NPC])
         return 1;
+    NpcCarHitCheck();
     new Float:x, Float:y, Float:z;
     NPC_GetPos(gNpcs[CAR_NPC], x, y, z);
     new Float:dx = x - gCarLoop[gCarWaypoint][0];
@@ -241,6 +243,50 @@ public OnPlayerUpdate(playerid)
     return 1;
 }
 
+// Server-side hit check for the NPC-driven car against other NPCs.
+public NpcCarHitCheck()
+{
+    if (gCar == INVALID_VEHICLE_ID)
+        return 0;
+    new Float:vx, Float:vy, Float:vz;
+    GetVehicleVelocity(gCar, vx, vy, vz);
+    if (vx * vx + vy * vy < 0.25)
+        return 0;
+    new Float:cx, Float:cy, Float:cz;
+    GetVehiclePos(gCar, cx, cy, cz);
+    for (new i = 0; i < 3; i++)
+    {
+        if (i == CAR_NPC || gNpcs[i] == INVALID_NPC_ID || !NPC_IsValid(gNpcs[i]) || !gNpcSpawned[i])
+            continue;
+        if (gHitCooldown[i] > 0 || NPC_IsDead(gNpcs[i]))
+            continue;
+        new Float:nx, Float:ny, Float:nz;
+        NPC_GetPos(gNpcs[i], nx, ny, nz);
+        new Float:dx = cx - nx;
+        new Float:dy = cy - ny;
+        if (dx * dx + dy * dy < 3.0)
+        {
+            new Float:oldHealth = NPC_GetHealth(gNpcs[i]);
+            new Float:health = oldHealth - 34.0;
+            gHitCooldown[i] = 1;
+            SetTimerEx("ClearHitCooldown", 700, false, "i", i);
+            printf(LOG_TAG "npc-car hit: vehicle=%d npc=%d health %.0f -> %.0f", gCar, i, oldHealth, health);
+            if (health <= 0.0)
+            {
+                NPC_Kill(gNpcs[i], INVALID_PLAYER_ID, WEAPON_VEHICLE);
+                GameTextForAll("Server: NPC hit by NPC car and died", 3000, 3);
+                SendClientMessageToAll(0xFFD700FF, "Server: NPC car hit killed the NPC.");
+            }
+            else
+            {
+                NPC_SetHealth(gNpcs[i], health);
+                GameTextForAll("Server: NPC hit by NPC car", 2000, 3);
+            }
+        }
+    }
+    return 1;
+}
+
 forward ClearHitCooldown(i);
 public ClearHitCooldown(i)
 {
@@ -274,6 +320,15 @@ public TargetTimer()
         NPC_SetHealth(gNpcs[TARGET_NPC], 100.0);
         printf(LOG_TAG "target NPC respawned by server");
     }
+    if (gNpcs[2] != INVALID_NPC_ID && NPC_IsValid(gNpcs[2]) && gNpcSpawned[2] && NPC_IsDead(gNpcs[2]))
+    {
+        NPC_Spawn(gNpcs[2]);
+        gNpcSpawned[2] = 1;
+        NPC_SetPos(gNpcs[2], -1286.0, 2504.0, 87.05);
+        NPC_SetSkin(gNpcs[2], 7);
+        NPC_SetHealth(gNpcs[2], 100.0);
+        printf(LOG_TAG "walk NPC respawned by server");
+    }
     return 1;
 }
 
@@ -288,6 +343,7 @@ public OnPlayerConnect(playerid)
     }
     SendClientMessage(playerid, 0xFFD700FF, "NPC car test: the server drives a car with an NPC.");
     SendClientMessage(playerid, 0xFFFFFFFF, "Drive a vehicle into a standing NPC. The server applies the damage.");
+    SendClientMessage(playerid, 0xFFFFFFFF, "The server-driven NPC car can now hit NPCs too.");
     return 1;
 }
 

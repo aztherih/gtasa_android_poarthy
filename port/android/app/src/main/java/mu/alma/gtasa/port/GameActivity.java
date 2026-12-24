@@ -185,7 +185,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             if (added && sampChatView != null)
                 sampChatView.setText(formatChatHistory(sampHistory, 0));
             if (added && sampChatOverlay != null)
-                sampChatOverlay.setText(formatChatHistory(sampHistory, 6));
+                sampChatOverlay.setText(formatChatHistory(sampHistory, 4));
             updateSampClassBar(phase);
             sampHandler.postDelayed(this, 250);
         }
@@ -335,13 +335,12 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             sampChatOverlay.setShadowLayer(2f, 0f, 0f, Color.BLACK);
             sampChatOverlay.setPadding((int) (6 * density), (int) (4 * density),
                     (int) (6 * density), (int) (4 * density));
-            sampChatOverlay.setBackgroundColor(0x66101418);
+            sampChatOverlay.setBackgroundColor(0xCC101418);
             RelativeLayout.LayoutParams overlayParams = new RelativeLayout.LayoutParams(
-                    (int) (360 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
-            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
-            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            overlayParams.leftMargin = (int) (8 * density);
-            overlayParams.topMargin = (int) (32 * density);
+                    (int) (260 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+            overlayParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            overlayParams.bottomMargin = (int) (64 * density);
             mLayout.addView(sampChatOverlay, overlayParams);
 
             sampClassBar = new LinearLayout(this);
@@ -397,9 +396,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             RelativeLayout.LayoutParams scoresParams = new RelativeLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             scoresParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            scoresParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
-            scoresParams.leftMargin = (int) (8 * density);
-            scoresParams.topMargin = (int) (38 * density);
+            scoresParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            scoresParams.rightMargin = (int) (68 * density);
+            scoresParams.topMargin = (int) (6 * density);
             scoresButton.setOnClickListener(v -> showSampScoreboard(true));
             mLayout.addView(scoresButton, scoresParams);
         }
