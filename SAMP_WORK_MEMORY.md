@@ -30,6 +30,24 @@ Remote NPC death and fall must come only from the server, like the stock client.
   (`PortSampIsRemotePed`), so the death task must be added directly and the
   dead corpse state must be set by us, without local damage logic.
 
+## Video review 2026-12-24 (Screenrecorder-2026-12-24-16-27-33-490.mp4)
+- Full video is 37.9 s; covers server time 12:57:34Z to 12:58:10Z.
+- The walking NPC (idx 2) dies every 4 to 6 s, once per NPC car lap.
+  Server log kills: killer=65535 (INVALID_PLAYER_ID, the NPC car),
+  reason=49 (WEAPON_VEHICLE), hit dist 1.06 to 2.89 m.
+- Walker respawns in 0 to 2 s at (-1278.2, 2504.0), which is on the car
+  loop. North end (-1278.2, 2512.0) is also near loop point (-1277.0, 2511.0).
+- Target NPC at (-1296.0, 2510.0) is never hit.
+- Hit check uses a 3 m radius from the car center. Many kills trigger at
+  2.7 to 2.9 m from the side, outside the car body, so no visual contact.
+- At 14.5 s the car is off screen while the walker falls.
+- Kill text is throttled to once per 30 s, so it shows twice while deaths
+  happen every ~5 s.
+- Wanted stars at ~10 s come from GivePoarthyWanted (30 s after connect).
+- Death animation plays (fall, body on ground), then respawn cuts it short.
+- Body looks horizontal in the air for a moment at fall start (14.5 s);
+  likely the KO_FRONT animation, not confirmed as a bug.
+
 ## Plan
 1. Handle RPC 166 in the client core: mark the remote player dead, log it.
 2. On the game side, start the GTA fall task once on the death flag, then set
@@ -59,9 +77,11 @@ Remote NPC death and fall must come only from the server, like the stock client.
   read the in-app Log / `rped debug` lines for RPC 166 and fall.
 
 ## Next
-- Commit, push to `samp-client` on the token URL, cancel push CI.
-- Manual Android build with `app_id_suffix=samp`.
-- Start `samp_npc_car` test server run.
-- Check logcat for RPC 166 and `rped debug` lines, then device video.
+- User confirmation pending before any code change.
+- Proposed changes after confirmation:
+  - Fix `NpcCarHitCheck` hit test (car shape or cap radius; no false hits).
+  - Keep walker path and respawn point away from the NPC car loop.
+  - Add NRG-500 (model 522) with an NPC rider that drives in circles.
+  - Add an empty Turismo (model 451) that the player can enter.
 - Open point: dead remote ped in a vehicle does not fall while it stays in the car.
 - Open point: two NPC types (killable vs never killed) are not added yet.
