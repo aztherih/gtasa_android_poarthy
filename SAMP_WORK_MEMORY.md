@@ -110,3 +110,8 @@ Remote NPC death and fall must come only from the server, like the stock client.
   route logs, 2888 bike route logs.
 - Server run `51628349854` started 2026-12-24T16:49:43Z, `samp_npc_car`,
   30 min, address `100.68.47.92:7777` (new Tailscale IP per run). Probe step passed.
+- Device test 2026-12-24: bike circle looks good, Turismo enters fine, walker
+  stays alive. Driving a car past the map edge teleports the player back. The
+  gamemode script has no boundary or teleport code and calls `SetPlayerPos` only
+  at class select and spawn, so this is the GTA SA world boundary, not the
+  server script. No fix needed.
