@@ -52,8 +52,9 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [x] Server hit radius and hit log (`samp_npc_car.pwn`)
 - [x] Android CI build run `51583274046` passed (commit `b8c3f32a9`)
 - [x] APK copied to `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-98.apk`
-- [x] Test server run `51583287336` started at `100.116.202.2:7777`
-  (started 2026-12-24T12:18:20Z, 10 minutes)
+- [x] Test server run `51583287336` at `100.116.202.2:7777` ended
+- [x] New test server run `51589017704` at `100.118.78.94:7777`
+  (started 2026-12-24T12:53:54Z, 30 minutes)
 - [ ] Device check: install APK 98, join the server, watch the walker and
   read the in-app Log / `rped debug` lines for RPC 166 and fall.
 
