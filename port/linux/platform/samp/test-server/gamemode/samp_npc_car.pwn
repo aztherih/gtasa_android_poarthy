@@ -90,7 +90,7 @@ public SpawnTestNpc(npcid)
     else if (npcid == gNpcs[TARGET_NPC])
         NPC_SetPos(npcid, -1296.0, 2510.0, 87.05);
     else
-        NPC_SetPos(npcid, -1286.0, 2504.0, 87.05);
+        NPC_SetPos(npcid, -1282.0, 2504.0, 87.05);
     NPC_SetFacingAngle(npcid, 0.0);
     NPC_Spawn(npcid);
     return 1;
@@ -128,7 +128,7 @@ public OnNPCSpawn(npcid)
         gNpcSpawned[2] = 1;
         NPC_SetSkin(npcid, 7);
         SetPlayerColor(npcid, 0xFF6347FF);
-        NPC_Move(npcid, -1286.0, 2512.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+        NPC_Move(npcid, -1282.0, 2512.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
     }
     return 1;
 }
@@ -170,14 +170,14 @@ public NpcWalkTick()
     if (gWalkNpcForward)
     {
         gWalkNpcForward = 0;
-        printf(LOG_TAG "walk-npc route -> (%.1f,%.1f,%.1f) forward=%d", -1286.0, 2504.0, 87.05, gWalkNpcForward);
-        NPC_Move(gNpcs[2], -1286.0, 2504.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+        printf(LOG_TAG "walk-npc route -> (%.1f,%.1f,%.1f) forward=%d", -1282.0, 2504.0, 87.05, gWalkNpcForward);
+        NPC_Move(gNpcs[2], -1282.0, 2504.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
     }
     else
     {
         gWalkNpcForward = 1;
-        printf(LOG_TAG "walk-npc route -> (%.1f,%.1f,%.1f) forward=%d", -1286.0, 2512.0, 87.05, gWalkNpcForward);
-        NPC_Move(gNpcs[2], -1286.0, 2512.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
+        printf(LOG_TAG "walk-npc route -> (%.1f,%.1f,%.1f) forward=%d", -1282.0, 2512.0, 87.05, gWalkNpcForward);
+        NPC_Move(gNpcs[2], -1282.0, 2512.0, 87.05, NPC_MOVE_TYPE_WALK, NPC_MOVE_SPEED_AUTO, 0.3);
     }
     return 1;
 }
@@ -247,10 +247,6 @@ public OnPlayerUpdate(playerid)
 public NpcCarHitCheck()
 {
     if (gCar == INVALID_VEHICLE_ID)
-        return 0;
-    new Float:vx, Float:vy, Float:vz;
-    GetVehicleVelocity(gCar, vx, vy, vz);
-    if (vx * vx + vy * vy < 0.25)
         return 0;
     new Float:cx, Float:cy, Float:cz;
     GetVehiclePos(gCar, cx, cy, cz);
@@ -324,7 +320,7 @@ public TargetTimer()
     {
         NPC_Spawn(gNpcs[2]);
         gNpcSpawned[2] = 1;
-        NPC_SetPos(gNpcs[2], -1286.0, 2504.0, 87.05);
+        NPC_SetPos(gNpcs[2], -1282.0, 2504.0, 87.05);
         NPC_SetSkin(gNpcs[2], 7);
         NPC_SetHealth(gNpcs[2], 100.0);
         printf(LOG_TAG "walk NPC respawned by server");
