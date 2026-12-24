@@ -396,8 +396,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             RelativeLayout.LayoutParams scoresParams = new RelativeLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             scoresParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            scoresParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
-            scoresParams.rightMargin = (int) (68 * density);
+            scoresParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+            scoresParams.leftMargin = (int) (66 * density);
             scoresParams.topMargin = (int) (6 * density);
             scoresButton.setOnClickListener(v -> showSampScoreboard(true));
             mLayout.addView(scoresButton, scoresParams);
