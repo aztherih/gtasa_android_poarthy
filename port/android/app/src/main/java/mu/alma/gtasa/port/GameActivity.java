@@ -379,7 +379,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             gameTextParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
             gameTextParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            gameTextParams.topMargin = (int) (64 * density);
+            // Below the SELECT/START buttons so the box does not cover them.
+            gameTextParams.topMargin = (int) (100 * density);
             gameTextParams.leftMargin = (int) (16 * density);
             gameTextParams.rightMargin = (int) (16 * density);
             mLayout.addView(sampGameTextOverlay, gameTextParams);

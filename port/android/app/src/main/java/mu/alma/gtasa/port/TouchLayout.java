@@ -166,8 +166,10 @@ final class TouchLayout {
 
         layout.add(button("l1", "L1", null, 9, -1, 0, false, 0.075f, 0.190f, 0.100f, 0.070f));
         layout.add(button("l2", "L2", null, -1, 4, 0, false, 0.075f, 0.275f, 0.100f, 0.070f));
-        layout.add(button("r1", "R1", null, 10, -1, 0, false, 0.925f, 0.190f, 0.100f, 0.070f));
-        layout.add(button("r2", "R2", null, -1, 5, 0, false, 0.925f, 0.275f, 0.100f, 0.070f));
+        // R1 and R2 sit below the top-right HUD so they do not cover the
+        // money, health bar or wanted stars.
+        layout.add(button("r1", "R1", null, 10, -1, 0, false, 0.925f, 0.355f, 0.100f, 0.070f));
+        layout.add(button("r2", "R2", null, -1, 5, 0, false, 0.925f, 0.440f, 0.100f, 0.070f));
 
         layout.add(button("select", "SELECT", null, 4, -1, 0, false,
                 0.455f, 0.180f, 0.110f, 0.060f));

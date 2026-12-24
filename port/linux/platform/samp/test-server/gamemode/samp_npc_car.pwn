@@ -34,6 +34,7 @@ new const Float:gCarLoop[8][3] = {
 new gCarWaypoint = 0;
 new gTargetHealth = 100;
 new gHitCooldown[3];
+new gNpcCarLastAnnounce = 0;
 
 public OnGameModeInit()
 {
@@ -271,8 +272,14 @@ public NpcCarHitCheck()
             if (health <= 0.0)
             {
                 NPC_Kill(gNpcs[i], INVALID_PLAYER_ID, WEAPON_VEHICLE);
-                GameTextForAll("Server: NPC hit by NPC car and died", 3000, 3);
-                SendClientMessageToAll(0xFFD700FF, "Server: NPC car hit killed the NPC.");
+                // The loop kills the respawned walker again every lap. Announce
+                // at most once per 30 s so the chat and GameText do not repeat.
+                if (gNpcCarLastAnnounce == 0 || GetTickCount() - gNpcCarLastAnnounce >= 30000)
+                {
+                    gNpcCarLastAnnounce = GetTickCount();
+                    GameTextForAll("Server: NPC car killed the NPC", 3000, 3);
+                    SendClientMessageToAll(0xFFD700FF, "Server: NPC car killed the NPC.");
+                }
             }
             else
             {
