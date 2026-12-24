@@ -97,7 +97,7 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - Previous run `51612365544` ended with 0 `npc-car hit` lines and 0 walker
   deaths. Walker loop logs and bike circle logs look normal.
 - Server run `51621412600` started 2026-12-24T16:07:36Z, `samp_npc_car`,
-  30 min, address `100.126.225.20:7777`. Probe step passed.
+  30 min. Probe step passed.
 - [x] Pushed commit `acccb4813` to `samp-client` on token URL; push CI cancelled.
 - [x] Server run `51612365544` started at `100.126.225.20:7777`,
   `samp_npc_car`, 30 min, started 2026-12-24T15:14:45Z.
@@ -109,4 +109,4 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - Run `51621412600` ended with 0 `npc-car hit` lines, 0 death lines, 451 walk
   route logs, 2888 bike route logs.
 - Server run `51628349854` started 2026-12-24T16:49:43Z, `samp_npc_car`,
-  30 min, address `100.126.225.20:7777`. Probe step passed.
+  30 min, address `100.68.47.92:7777` (new Tailscale IP per run). Probe step passed.
