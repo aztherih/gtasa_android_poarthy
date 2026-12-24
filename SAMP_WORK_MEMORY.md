@@ -137,5 +137,16 @@ Remote NPC death and fall must come only from the server, like the stock client.
   (`NPC_SetInvulnerable`). Vehicle hit checks skip never-killed NPCs and log
   `server hit ignored` / `npc-car hit ignored` on contact.
 - Gamemode compiles clean with the open.mp Pawn compiler (local check).
-- Android code not compiled locally (no Android SDK on this machine). Next:
-  push, cancel push CI, run the Android workflow, then run the test server.
+- Android code not compiled locally (no Android SDK on this machine).
+- [x] Pushed commit `81eb3c305` to `samp-client` on token URL; push CI runs
+  `51638034633` and `51638034585` cancelled.
+- [x] Manual Android build run `51638144032` passed. APK:
+  `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-101.apk` (artifact
+  `GTA-SA-Port-poarthy-26.1.6-samp-101.apk`).
+- [x] Server run `51638158531` started 2026-12-24T17:52:51Z, `samp_npc_car`,
+  30 min, address `100.126.63.86:7777` (new Tailscale IP). Probe passed.
+- Open point: launcher UI not tested on device yet. User to test: install APK 101,
+  check restored launcher tabs and gyro/layout editor, set server address and
+  nickname in MULTIPLAYER, prepare folder if needed, connect. Hit the standing
+  target (killable, dies and respawns) and the walker (never killed).
+- Open point: dead remote ped in a vehicle does not fall while it stays in the car.
