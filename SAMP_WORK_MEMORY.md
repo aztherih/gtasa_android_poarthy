@@ -94,6 +94,10 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - Server script only. No client edit needed.
 
 ## Next
+- Previous run `51612365544` ended with 0 `npc-car hit` lines and 0 walker
+  deaths. Walker loop logs and bike circle logs look normal.
+- Server run `51621412600` started 2026-12-24T16:07:36Z, `samp_npc_car`,
+  30 min, address `100.126.225.20:7777`. Probe step passed.
 - [x] Pushed commit `acccb4813` to `samp-client` on token URL; push CI cancelled.
 - [x] Server run `51612365544` started at `100.126.225.20:7777`,
   `samp_npc_car`, 30 min, started 2026-12-24T15:14:45Z.
