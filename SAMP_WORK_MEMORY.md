@@ -150,3 +150,6 @@ Remote NPC death and fall must come only from the server, like the stock client.
   nickname in MULTIPLAYER, prepare folder if needed, connect. Hit the standing
   target (killable, dies and respawns) and the walker (never killed).
 - Open point: dead remote ped in a vehicle does not fall while it stays in the car.
+- [x] Server run `51682145013` started 2026-12-24T22:57:24Z, `samp_npc_car`,
+  30 min, address `100.115.94.1:7777` (new Tailscale IP). Probe passed. User asked
+  to open the server again.
