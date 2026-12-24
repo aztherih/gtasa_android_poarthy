@@ -76,12 +76,26 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [ ] Device check: install APK 98, join the server, watch the walker and
   read the in-app Log / `rped debug` lines for RPC 166 and fall.
 
+## Changes 2026-12-24 (user approved)
+- `samp_npc_car.pwn` hit test now uses real vehicle body contact:
+  `IsPointInVehicleBody` checks the ped center inside the car body rectangle
+  (model half sizes plus 0.35 m ped margin), same test for the player-driven
+  car (`OnPlayerUpdate`) and the NPC car (`NpcCarHitCheck`).
+- A vehicle must move at 1.0 m/s or more to deal damage (parked car = no hit).
+- Walker lane moved to x=-1286.5, y=2501..2507 (spawn and respawn at
+  -1286.5, 2501.0), clear of the NPC car loop and the bike circle.
+- Added NRG-500 (model 522) with NPC rider `BikeRider` (idx 3): circle on the
+  open sand, center (-1294, 2504), radius 4 m, speed 0.35, waypoint timer
+  `NpcBikeTick`. Not part of any hit check.
+- Added empty Turismo (model 451) at (-1288.0, 2512.0, 87.05, 180.0) near the
+  player spawn. Player can enter it.
+- Client code is unchanged, so APK 98 still matches the new server script.
+- Gamemode compiles clean with the open.mp Pawn compiler (local check).
+- Server script only. No client edit needed.
+
 ## Next
-- User confirmation pending before any code change.
-- Proposed changes after confirmation:
-  - Fix `NpcCarHitCheck` hit test (car shape or cap radius; no false hits).
-  - Keep walker path and respawn point away from the NPC car loop.
-  - Add NRG-500 (model 522) with an NPC rider that drives in circles.
-  - Add an empty Turismo (model 451) that the player can enter.
+- Push, cancel push CI, start `samp_npc_car` server run, report address.
+- User to test: Turismo entry, bike circles in view, walker stays alive on the
+  NPC car loop, real-contact kill with the Turismo, and no kill at 2.9 m.
 - Open point: dead remote ped in a vehicle does not fall while it stays in the car.
 - Open point: two NPC types (killable vs never killed) are not added yet.
