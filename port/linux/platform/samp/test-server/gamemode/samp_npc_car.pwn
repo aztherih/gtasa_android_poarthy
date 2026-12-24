@@ -222,14 +222,16 @@ public OnPlayerUpdate(playerid)
         NPC_GetPos(gNpcs[i], nx, ny, nz);
         new Float:dx = vx - nx;
         new Float:dy = vy - ny;
-        if (dx * dx + dy * dy < 3.0)
+        new Float:dist = floatsqroot(dx * dx + dy * dy);
+        // Hit radius is 3 m between the vehicle center and the NPC center.
+        if (dist < 3.0)
         {
             new Float:oldHealth = NPC_GetHealth(gNpcs[i]);
             new Float:health = oldHealth - 34.0;
             gHitCooldown[i] = 1;
             SetTimerEx("ClearHitCooldown", 700, false, "i", i);
-            printf(LOG_TAG "server hit: player=%d vehicle=%d npc=%d health %.0f -> %.0f", playerid, vehicleid, i,
-                oldHealth, health);
+            printf(LOG_TAG "server hit: player=%d vehicle=%d npc=%d dist=%.2f veh=(%.2f,%.2f,%.2f) npc=(%.2f,%.2f,%.2f) health %.0f -> %.0f",
+                playerid, vehicleid, i, dist, vx, vy, vz, nx, ny, nz, oldHealth, health);
             if (health <= 0.0)
             {
                 NPC_Kill(gNpcs[i], playerid, WEAPON_VEHICLE);
@@ -262,13 +264,16 @@ public NpcCarHitCheck()
         NPC_GetPos(gNpcs[i], nx, ny, nz);
         new Float:dx = cx - nx;
         new Float:dy = cy - ny;
-        if (dx * dx + dy * dy < 3.0)
+        new Float:dist = floatsqroot(dx * dx + dy * dy);
+        // Hit radius is 3 m between the car center and the NPC center.
+        if (dist < 3.0)
         {
             new Float:oldHealth = NPC_GetHealth(gNpcs[i]);
             new Float:health = oldHealth - 34.0;
             gHitCooldown[i] = 1;
             SetTimerEx("ClearHitCooldown", 700, false, "i", i);
-            printf(LOG_TAG "npc-car hit: vehicle=%d npc=%d health %.0f -> %.0f", gCar, i, oldHealth, health);
+            printf(LOG_TAG "npc-car hit: vehicle=%d npc=%d dist=%.2f car=(%.2f,%.2f,%.2f) npc=(%.2f,%.2f,%.2f) health %.0f -> %.0f",
+                gCar, i, dist, cx, cy, cz, nx, ny, nz, oldHealth, health);
             if (health <= 0.0)
             {
                 NPC_Kill(gNpcs[i], INVALID_PLAYER_ID, WEAPON_VEHICLE);

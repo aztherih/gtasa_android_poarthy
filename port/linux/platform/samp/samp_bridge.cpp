@@ -487,6 +487,8 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     out->vehicleId = p.vehicleId;
     out->animId = p.animId;
     out->animFlags = p.animFlags;
+    out->isNpc = p.isNpc ? 1 : 0;
+    out->dead = p.dead ? 1 : 0;
     for (int i = 0; i < SAMP_BRIDGE_MAX_ATTACHED; ++i)
     {
         const SampAttachedObject& a = p.attached[i];
@@ -562,19 +564,23 @@ int PortSampGetSyncDebug(char* out, int outSize)
     }
     const SampRemotePlayer* players = g_client.GetRemotePlayers();
     int remoteInVehicle = 0;
+    int remoteOnFoot = 0;
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
     {
         if (players[i].active && players[i].vehicleId >= 0)
             remoteInVehicle++;
+        if (players[i].active && players[i].vehicleId < 0)
+            remoteOnFoot++;
     }
-    add("remote players in vehicle=%d\n", remoteInVehicle);
-    for (int i = 0; i < SAMP_MAX_PLAYERS && left > 120; ++i)
+    add("remote players on foot=%d in vehicle=%d\n", remoteOnFoot, remoteInVehicle);
+    for (int i = 0; i < SAMP_MAX_PLAYERS && left > 140; ++i)
     {
         const SampRemotePlayer& rp = players[i];
-        if (!rp.active || rp.vehicleId < 0)
+        if (!rp.active)
             continue;
-        add(" rped %d: skin=%d veh=%d pos=(%.3f,%.3f,%.3f) angle=%.1f\n", i, rp.skin, rp.vehicleId,
-            rp.pos[0], rp.pos[1], rp.pos[2], rp.angle);
+        add(" rped %d: npc=%d dead=%d skin=%d veh=%d health=%.0f pos=(%.3f,%.3f,%.3f) angle=%.1f\n", i,
+            rp.isNpc ? 1 : 0, rp.dead ? 1 : 0, rp.skin, rp.vehicleId, rp.health, rp.pos[0], rp.pos[1],
+            rp.pos[2], rp.angle);
     }
     pthread_mutex_unlock(&g_mutex);
     return 1;

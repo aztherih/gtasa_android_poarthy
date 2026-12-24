@@ -124,6 +124,8 @@ typedef struct SampRemotePlayerInfo
     int vehicleId;
     int animId;
     int animFlags;
+    int isNpc;
+    int dead;
     SampAttachedInfo attached[SAMP_BRIDGE_MAX_ATTACHED];
 } SampRemotePlayerInfo;
 

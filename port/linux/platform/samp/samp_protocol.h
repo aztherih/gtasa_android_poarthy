@@ -55,6 +55,7 @@ enum SampRpcId
     SAMP_RPC_ForceClassSelection = 74,
     SAMP_RPC_WorldPlayerAdd = 32,
     SAMP_RPC_WorldPlayerRemove = 163,
+    SAMP_RPC_WorldPlayerDeath = 166,
     SAMP_RPC_WorldVehicleAdd = 164,
     SAMP_RPC_WorldVehicleRemove = 165,
     SAMP_RPC_ShowActor = 171,

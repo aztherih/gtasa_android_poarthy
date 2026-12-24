@@ -237,6 +237,8 @@ void SampClient::ResetWorldState()
         remotePlayers_[i].animId = 0;
         remotePlayers_[i].animFlags = 0;
         remotePlayers_[i].vehicleId = -1;
+        remotePlayers_[i].isNpc = false;
+        remotePlayers_[i].dead = false;
         memset(remotePlayers_[i].attached, 0, sizeof(remotePlayers_[i].attached));
     }
     for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
@@ -366,6 +368,7 @@ bool SampClient::Connect(const char* host, unsigned short port, const char* nick
                                         this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldPlayerAdd, &SampClient::OnRpcPlayerStreamIn, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldPlayerRemove, &SampClient::OnRpcPlayerStreamOut, this);
+    rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldPlayerDeath, &SampClient::OnRpcWorldPlayerDeath, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldVehicleAdd, &SampClient::OnRpcVehicleStreamIn, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_WorldVehicleRemove, &SampClient::OnRpcVehicleStreamOut, this);
     rak_->RegisterAsRemoteProcedureCall((RPCID)SAMP_RPC_ShowActor, &SampClient::OnRpcShowActor, this);
@@ -762,7 +765,11 @@ void SampClient::HandlePlayerJoin(RPCParameters* params)
     bs.Read(isNpc);
     ReadDynStr8(bs, name, sizeof(name));
 
-    playerId_ = playerId;
+    // open.mp sends PlayerJoin for other players and for existing players to
+    // the joining client. It is not sent for the client itself: the own id
+    // comes from RPC 139 PlayerInit. Do not overwrite playerId_ here.
+    if (playerId < SAMP_MAX_PLAYERS && (int)playerId != playerId_)
+        remotePlayers_[playerId].isNpc = isNpc != 0;
     joinCount_++;
     Log("RPC_PlayerJoin (137): playerId=%u colour=0x%08X isNpc=%u name='%s'", (unsigned)playerId, colour,
         (unsigned)isNpc, name);
@@ -957,6 +964,10 @@ void SampClient::OnRpcPlayerStreamIn(RPCParameters* params, void* extra)
 void SampClient::OnRpcPlayerStreamOut(RPCParameters* params, void* extra)
 {
     static_cast<SampClient*>(extra)->HandlePlayerStreamOut(params);
+}
+void SampClient::OnRpcWorldPlayerDeath(RPCParameters* params, void* extra)
+{
+    static_cast<SampClient*>(extra)->HandleWorldPlayerDeath(params);
 }
 void SampClient::OnRpcVehicleStreamIn(RPCParameters* params, void* extra)
 {
@@ -1351,10 +1362,11 @@ void SampClient::HandlePlayerStreamIn(RPCParameters* params)
     p.vel[2] = 0.0f;
     p.angle = angle;
     p.colour = colour;
+    p.dead = false;  // a new stream-in starts alive; a dead ped gets RPC 166 after it
     p.serial++;
     remotePlayerEpoch_++;
-    Log("RPC_PlayerStreamIn (32): id=%u team=%u skin=%u pos=%.1f,%.1f,%.1f", (unsigned)id, (unsigned)team,
-        (unsigned)skin, pos[0], pos[1], pos[2]);
+    Log("RPC_PlayerStreamIn (32): id=%u team=%u skin=%u pos=%.1f,%.1f,%.1f npc=%d", (unsigned)id,
+        (unsigned)team, (unsigned)skin, pos[0], pos[1], pos[2], p.isNpc ? 1 : 0);
 }
 
 void SampClient::HandlePlayerStreamOut(RPCParameters* params)
@@ -1364,8 +1376,21 @@ void SampClient::HandlePlayerStreamOut(RPCParameters* params)
     if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS)
         return;
     remotePlayers_[id].active = false;
+    remotePlayers_[id].dead = false;
     remotePlayerEpoch_++;
     Log("RPC_PlayerStreamOut (163): id=%u", (unsigned)id);
+}
+
+void SampClient::HandleWorldPlayerDeath(RPCParameters* params)
+{
+    BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
+    uint16_t id = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS)
+        return;
+    if ((int)id == playerId_)
+        return;
+    remotePlayers_[id].dead = true;
+    Log("RPC_WorldPlayerDeath (166): id=%u npc=%d", (unsigned)id, remotePlayers_[id].isNpc ? 1 : 0);
 }
 
 void SampClient::HandleVehicleStreamIn(RPCParameters* params)

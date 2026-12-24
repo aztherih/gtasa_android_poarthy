@@ -83,6 +83,8 @@ struct SampRemotePlayer
     int animId;
     int animFlags;
     int vehicleId;
+    bool isNpc;
+    bool dead;  // server sent RPC 166; cleared on a new stream-in
     SampAttachedObject attached[SAMP_MAX_ATTACHED];
 };
 
@@ -432,6 +434,7 @@ private:
     static void OnRpcForceClassSelection(RakNet::RPCParameters* params, void* extra);
     static void OnRpcPlayerStreamIn(RakNet::RPCParameters* params, void* extra);
     static void OnRpcPlayerStreamOut(RakNet::RPCParameters* params, void* extra);
+    static void OnRpcWorldPlayerDeath(RakNet::RPCParameters* params, void* extra);
     static void OnRpcVehicleStreamIn(RakNet::RPCParameters* params, void* extra);
     static void OnRpcVehicleStreamOut(RakNet::RPCParameters* params, void* extra);
     static void OnRpcShowActor(RakNet::RPCParameters* params, void* extra);
@@ -509,6 +512,7 @@ private:
     void HandleForceClassSelection(RakNet::RPCParameters* params);
     void HandlePlayerStreamIn(RakNet::RPCParameters* params);
     void HandlePlayerStreamOut(RakNet::RPCParameters* params);
+    void HandleWorldPlayerDeath(RakNet::RPCParameters* params);
     void HandleVehicleStreamIn(RakNet::RPCParameters* params);
     void HandleVehicleStreamOut(RakNet::RPCParameters* params);
     void HandleShowActor(RakNet::RPCParameters* params);

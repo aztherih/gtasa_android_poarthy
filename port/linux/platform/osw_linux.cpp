@@ -468,6 +468,9 @@ static bool sampPlayerTeleportPending[SAMP_MAX_PLAYERS];
 static float sampPlayerAnimSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerPrevPedPos[SAMP_MAX_PLAYERS][3];
 static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
+static int sampPlayerDeathPhase[SAMP_MAX_PLAYERS];  // 0 alive, 1 falling, 2 corpse
+static unsigned long long sampPlayerDeathMs[SAMP_MAX_PLAYERS];
+static unsigned long long sampPlayerLastDebugMs[SAMP_MAX_PLAYERS];
 static unsigned int sampVehicleLastSerial[SAMP_MAX_VEHICLES];
 static unsigned int sampVehicleSyncSerial[SAMP_MAX_VEHICLES];
 static float sampVehicleTargetPos[SAMP_MAX_VEHICLES][3];
@@ -968,6 +971,9 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         int skin = 0;
         unsigned int serial = 0;
         int vehicleId = -1;
+        int isNpc = 0;
+        int serverDead = 0;
+        float health = 0.0f;
         bool active;
         if (actors)
         {
@@ -993,11 +999,18 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             skin = p.skin;
             serial = p.serial;
             vehicleId = p.vehicleId;
+            isNpc = p.isNpc;
+            serverDead = p.dead;
+            health = p.health;
         }
         if (!active)
         {
             if (!actors)
+            {
                 sampPlayerHasRender[i] = false;
+                sampPlayerDeathPhase[i] = 0;
+                sampPlayerLastDebugMs[i] = 0;
+            }
             if (slot != NULL)
             {
                 if (!actors && slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL)
@@ -1062,6 +1075,8 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerAnimSpeed[i] = 1.0f;
                 sampPlayerHasRender[i] = true;
                 sampPlayerMoveState[i] = PEDMOVE_STILL;
+                sampPlayerDeathPhase[i] = 0;
+                sampPlayerLastDebugMs[i] = 0;
             }
             char line[128];
             snprintf(line, sizeof(line), "created remote %s id=%d skin=%d z=%.2f", actors ? "actor" : "player", i,
@@ -1135,6 +1150,73 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             slot->SetUsesCollision(true);
             slot->GetPedIntelligence()->AddTaskDefault(
                 new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), true);
+        }
+
+        // RPC 166 from the server is the only trigger for a remote death.
+        // It uses the same GTA death path as the stock client's SetDead
+        // (kill_actor): CTaskComplexDie with ANIM_STD_KO_FRONT, then the dead
+        // state after the fall finishes.
+        if (sampPlayerDeathPhase[i] == 0 && serverDead)
+        {
+            sampPlayerDeathPhase[i] = 1;
+            sampPlayerDeathMs[i] = now;
+            sampPlayerMotionSpeed[i] = 0.0f;
+            sampPlayerMoveDir[i][0] = 0.0f;
+            sampPlayerMoveDir[i][1] = 0.0f;
+            sampPlayerLastValidSpeed[i] = 0.0f;
+            slot->GetPedIntelligence()->AddTaskDefault(
+                new CTaskComplexDie(WEAPONTYPE_UNARMED, ANIM_STD_PED, ANIM_STD_KO_FRONT, 4.0f, 0.0f, false, false, 0,
+                                    false),
+                true);
+            char line[160];
+            snprintf(line, sizeof(line), "remote ped id=%d npc=%d server death (RPC 166): start fall", i,
+                     isNpc);
+            SampSyncLog(line);
+        }
+        if (sampPlayerDeathPhase[i] != 0)
+        {
+            if (!serverDead)
+            {
+                // The server ended the dead state without a new stream-in.
+                slot->SetPedState(PED_IDLE);
+                slot->SetUsesCollision(true);
+                slot->m_nHealth = health > 0.0f ? health : 100.0f;
+                sampPlayerDeathPhase[i] = 0;
+                sampPlayerTeleportPending[i] = true;
+                sampPlayerHasRender[i] = true;
+                continue;
+            }
+            if (sampPlayerDeathPhase[i] == 1 && now - sampPlayerDeathMs[i] >= 2500)
+            {
+                // The GTA death event switches the ped to the dead state after
+                // the fall animation. Remote peds skip local event responses,
+                // so set it here. Do not use CTaskSimpleDead: for non-player
+                // peds it also drops money and weapon pickups.
+                slot->SetPedState(PED_DEAD);
+                slot->SetUsesCollision(false);
+                sampPlayerDeathPhase[i] = 2;
+            }
+            sampPlayerLastSerial[i] = serial;
+            sampPlayerTeleportPending[i] = true;
+            for (int k = 0; k < 3; ++k)
+                lastPos[k] = pos[k];
+            lastAngle = angle;
+            if (now - sampPlayerLastDebugMs[i] >= 1000)
+            {
+                sampPlayerLastDebugMs[i] = now;
+                CVector dp = slot->GetPosition();
+                float dx = pos[0] - dp.x;
+                float dy = pos[1] - dp.y;
+                char line[320];
+                snprintf(line, sizeof(line),
+                         "rped debug id=%d npc=%d dead=%d srv=(%.2f,%.2f,%.2f) draw=(%.2f,%.2f,%.2f) "
+                         "err=%.2f health=%.0f",
+                         i, isNpc, sampPlayerDeathPhase[i], pos[0], pos[1], pos[2], dp.x, dp.y, dp.z,
+                         sqrtf(dx * dx + dy * dy), health);
+                SampSyncLog(line);
+            }
+            sampPlayerHasRender[i] = true;
+            continue;
         }
 
         // Remote players run normal ped physics and a go-to task. Collision
@@ -1271,7 +1353,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float err = sqrtf(errX * errX + errY * errY);
         bool standing = slot->GetIsStanding();
         bool snapped = false;
-        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f)
+        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f || (isNpc && err > 2.0f))
         {
             slot->SetPosition(CVector(pos[0], pos[1], groundZ));
             slot->SetHeading(headingRad);
@@ -1325,29 +1407,39 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                         diry = cosf(headingRad);
                     }
                 }
-                // Walk in the server direction from the ped's own position.
-                // Do not jump the target to each late server position: a high
-                // latency link makes those positions arrive in uneven steps.
-                // Add a small, capped pull toward the server to fix drift.
-                float corrX = errX * 0.5f;
-                float corrY = errY * 0.5f;
-                float corrLen = sqrtf(corrX * corrX + corrY * corrY);
-                if (corrLen > 1.0f)
+                // A server NPC runs to the server position so the drawn ped
+                // stays near the server hit check, like the stock client.
+                // Other remote players keep the server direction walk with a
+                // small, capped pull toward the server to fix drift.
+                CVector target;
+                float stopRadius = 0.3f;
+                if (isNpc)
                 {
-                    corrX /= corrLen;
-                    corrY /= corrLen;
+                    target = CVector(pos[0], pos[1], groundZ);
+                    stopRadius = 0.15f;
                 }
-                CVector target(pedPos.x + dirx * 2.0f + corrX, pedPos.y + diry * 2.0f + corrY, groundZ);
+                else
+                {
+                    float corrX = errX * 0.5f;
+                    float corrY = errY * 0.5f;
+                    float corrLen = sqrtf(corrX * corrX + corrY * corrY);
+                    if (corrLen > 1.0f)
+                    {
+                        corrX /= corrLen;
+                        corrY /= corrLen;
+                    }
+                    target = CVector(pedPos.x + dirx * 2.0f + corrX, pedPos.y + diry * 2.0f + corrY, groundZ);
+                }
                 if (task != NULL && task->GetTaskType() == CTaskTypes::TASK_SIMPLE_GO_TO_POINT)
                 {
                     CTaskSimpleGoToPoint *goTo = (CTaskSimpleGoToPoint *)task;
                     goTo->SetMoveState(moveState);
-                    goTo->SetTarget(target, 0.3f, false);
+                    goTo->SetTarget(target, stopRadius, false);
                 }
                 else
                 {
                     slot->GetPedIntelligence()->AddTaskDefault(
-                        new CTaskSimpleGoToPoint(moveState, target, 0.3f, false, false), true);
+                        new CTaskSimpleGoToPoint(moveState, target, stopRadius, false, false), true);
                 }
                 if (!snapped)
                 {
@@ -1378,6 +1470,19 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         }
         for (int k = 0; k < 3; ++k)
             sampPlayerPrevPedPos[i][k] = k == 2 ? pedPos.z : (k == 0 ? pedPos.x : pedPos.y);
+        if (now - sampPlayerLastDebugMs[i] >= 1000)
+        {
+            sampPlayerLastDebugMs[i] = now;
+            CVector dp = slot->GetPosition();
+            float dx = pos[0] - dp.x;
+            float dy = pos[1] - dp.y;
+            char line[320];
+            snprintf(line, sizeof(line),
+                     "rped debug id=%d npc=%d dead=0 srv=(%.2f,%.2f,%.2f) draw=(%.2f,%.2f,%.2f) "
+                     "err=%.2f health=%.0f",
+                     i, isNpc, pos[0], pos[1], pos[2], dp.x, dp.y, dp.z, sqrtf(dx * dx + dy * dy), health);
+            SampSyncLog(line);
+        }
         sampPlayerHasRender[i] = true;
     }
 }
