@@ -183,3 +183,28 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [ ] Device check: install APK 103, join the server, drive the Turismo into
   the standing target NPC (must die, fall, and respawn) and into the walker
   (must not die). Check `rped debug` lines show `npc=1` and `err` near 0.
+
+## Fix 2026-12-25 (second): ghost NPCs, no animations, no server hit
+- Video `Screenrecorder-2026-12-25-04-31-42-74.mp4` review:
+  - Target NPC stands on the car hood and roof with no animation and clips
+    through the car. Cause: previous commit `9a39969d1` pinned the ped to the
+    server position every tick and set `SetUsesCollision(false)`.
+  - The draw error was `err=0.00` and `npc=1`, but the server logged 0
+    `server hit` lines for the whole run (51697656066).
+  - Cause of 0 server hits: `GetVehiclePlanarSpeed` in `samp_npc_car.pwn`
+    returned raw `GetVehicleVelocity` units (GTA units per 50 Hz step, about
+    0.09 at 4.5 m/s) and the test compared `< 1.0`. Every normal car speed
+    was below 1.0, so both hit checks returned before the body test.
+  - Also found: `SampTickRemoteVehicles` steered every server vehicle,
+    including the Turismo the local player drives, toward the last server
+    stream position (-1288, 2512). It reset gas/brake/steer every frame and
+    could snap the local car when the error passed 25 m.
+- Client fix:
+  - Reverted the per-tick pin and collision-off change. Remote NPCs use
+    collision again and keep the go-to walk (target = server position, snap
+    at 2 m). The `isNpc` keep fix from `9a39969d1` stays.
+  - `SampTickRemoteVehicles` now skips the vehicle driven by the local player
+    and keeps its remote target at the local position.
+- Server fix: `GetVehiclePlanarSpeed` now multiplies by 50 to return m/s.
+  The gamemode compiles clean with the local open.mp Pawn compiler.
+- Build/test steps:

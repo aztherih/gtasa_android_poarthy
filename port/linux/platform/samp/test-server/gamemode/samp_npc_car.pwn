@@ -346,7 +346,9 @@ stock Float:GetVehiclePlanarSpeed(vehicleid)
 {
     new Float:vx, Float:vy, Float:vz;
     GetVehicleVelocity(vehicleid, vx, vy, vz);
-    return floatsqroot(vx * vx + vy * vy);
+    // GetVehicleVelocity returns GTA units per 50 Hz step. Multiply by 50 to
+    // get metres per second.
+    return floatsqroot(vx * vx + vy * vy) * 50.0;
 }
 
 // Server-side hit check. The client does not decide NPC damage.
