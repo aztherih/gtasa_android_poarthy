@@ -2458,7 +2458,7 @@ static void PortSampTick(void)
                 if (alive == 0 && lastAlive == 1 && u.spawned)
                 {
                     int killerId = -1;
-                    int deathWeapon = (int)ped->m_nLastDamagedWeaponType;
+                    int deathWeapon = (int)ped->LastDamagedWeaponType;
                     if (ped->pLastDamageEntity != NULL && ped->pLastDamageEntity->GetIsTypePed())
                         killerId = SampFindPlayerIdForPed((CPed *)ped->pLastDamageEntity);
                     PortSampSendPlayerDeath(killerId, deathWeapon);
