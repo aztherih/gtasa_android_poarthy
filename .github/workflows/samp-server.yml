@@ -72,6 +72,7 @@ jobs:
             "https://github.com/playit-cloud/playit-agent/releases/download/${PLAYIT_VERSION}/playit-linux-amd64"
           chmod +x "$RUNNER_TEMP/playit/playitd"
           "$RUNNER_TEMP/playit/playitd" --secret "$PLAYIT_SECRET_KEY" --platform-docker \
+            --socket-path "$RUNNER_TEMP/playit/playitd.sock" \
             --log-path "$GITHUB_WORKSPACE/playit.log" > "$GITHUB_WORKSPACE/playit.out" 2>&1 &
           echo $! > "$GITHUB_WORKSPACE/playit.pid"
           sleep 3
