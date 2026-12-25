@@ -91,34 +91,7 @@ jobs:
           echo "---- playit.log ----"
           cat "$GITHUB_WORKSPACE/playit.log" 2>/dev/null || true
 
-      - name: Start open.mp test server
-        run: |
-          cd deps/omp/Server
-          cp "$GITHUB_WORKSPACE/port/linux/platform/samp/test-server/config.json" config.json
-          GM="${{ inputs.gamemode }}"
-          PW="${{ inputs.server_password }}"
-          export GM PW
-          python3 - <<'PY'
-          import json, os
-          path = 'config.json'
-          with open(path) as f:
-              cfg = json.load(f)
-          cfg['pawn']['main_scripts'] = [os.environ.get('GM', 'samp_test') + ' 1']
-          cfg['password'] = os.environ.get('PW', '')
-          with open(path, 'w') as f:
-              json.dump(cfg, f, indent=2)
-          PY
-          ./omp-server > "$GITHUB_WORKSPACE/server.out" 2>&1 &
-          echo $! > "$GITHUB_WORKSPACE/server.pid"
-          for i in $(seq 1 60); do
-            if grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"; then break; fi
-            sleep 1
-          done
-          cat "$GITHUB_WORKSPACE/server.out"
-          grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"
-          grep -q "OnGameModeInit: done" "$GITHUB_WORKSPACE/server.out"
-
-      - name: Resolve the playit.gg address and probe the server
+      - name: Resolve the playit.gg tunnel address
         env:
           PLAYIT_SECRET_KEY: ${{ secrets.PLAYIT_SECRET_KEY }}
         run: |
@@ -171,24 +144,59 @@ jobs:
           echo "PLAYIT_ADDRESS=$ADDR" >> "$GITHUB_ENV"
           echo "PLAYIT_HOST=$HOST" >> "$GITHUB_ENV"
           echo "PLAYIT_PORT=$PORT" >> "$GITHUB_ENV"
+          echo "PLAYIT_V4=$V4" >> "$GITHUB_ENV"
           echo "playit.gg address: $ADDR"
+
+      - name: Start open.mp test server
+        run: |
+          cd deps/omp/Server
+          cp "$GITHUB_WORKSPACE/port/linux/platform/samp/test-server/config.json" config.json
+          GM="${{ inputs.gamemode }}"
+          PW="${{ inputs.server_password }}"
+          export GM PW
+          python3 - <<'PY'
+          import json, os
+          path = 'config.json'
+          with open(path) as f:
+              cfg = json.load(f)
+          cfg['pawn']['main_scripts'] = [os.environ.get('GM', 'samp_test') + ' 1']
+          cfg['password'] = os.environ.get('PW', '')
+          # The SA-MP client encrypts packets with the destination port, and the
+          # server decrypts with its own port. The tunnel changes the port, so the
+          # server must use the same port number as the playit.gg public address.
+          cfg['network']['port'] = int(os.environ.get('PLAYIT_PORT', '7777'))
+          with open(path, 'w') as f:
+              json.dump(cfg, f, indent=2)
+          print('open.mp network port:', cfg['network']['port'])
+          PY
+          sudo iptables -t nat -A OUTPUT -p udp -d 127.0.0.1 --dport 7777 -j REDIRECT --to-ports "$PLAYIT_PORT"
+          ./omp-server > "$GITHUB_WORKSPACE/server.out" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/server.pid"
+          for i in $(seq 1 60); do
+            if grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"; then break; fi
+            sleep 1
+          done
+          cat "$GITHUB_WORKSPACE/server.out"
+          grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"
+          grep -q "OnGameModeInit: done" "$GITHUB_WORKSPACE/server.out"
+
+      - name: Probe the server
+        run: |
+          echo "playit.gg address: $PLAYIT_ADDRESS"
           if [ -n "${{ inputs.server_password }}" ]; then
             echo "Server has a password; skipping the anonymous probe."
             exit 0
           fi
           ./build/samp/samp_test_client 127.0.0.1 7777 LocalProbe
-          sudo tcpdump -i any -n -U -w "$GITHUB_WORKSPACE/playitdebug.pcap" 'udp and not port 53' > /dev/null 2>&1 &
-          echo $! > "$GITHUB_WORKSPACE/tcpdump.pid"
           ok=0
           for attempt in $(seq 1 12); do
-            if ./build/samp/samp_test_client "$V4" "$PORT" PlayitProbe; then
+            if ./build/samp/samp_test_client "$PLAYIT_V4" "$PLAYIT_PORT" PlayitProbe; then
               ok=1
               break
             fi
             echo "playit.gg probe attempt $attempt failed; retrying in 5 s"
             sleep 5
           done
-          sudo kill "$(cat "$GITHUB_WORKSPACE/tcpdump.pid")" 2>/dev/null || true
           if [ "$ok" -ne 1 ]; then
             echo "::warning::The server answered on localhost but the public playit.gg probe did not finish. The address is still published; check it from another network."
             echo "---- playit.out ----"
@@ -263,5 +271,4 @@ jobs:
             deps/omp/Server/log.txt
             playit.out
             playit.log
-            playitdebug.pcap
           if-no-files-found: warn
