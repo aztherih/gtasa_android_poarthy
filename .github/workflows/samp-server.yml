@@ -62,6 +62,7 @@ jobs:
       - name: Start playit.gg tunnel agent
         env:
           PLAYIT_SECRET_KEY: ${{ secrets.PLAYIT_SECRET_KEY }}
+          PLAYIT_LOG: debug
         run: |
           if [ -z "$PLAYIT_SECRET_KEY" ]; then
             echo "::error::Repository secret PLAYIT_SECRET_KEY is missing"
