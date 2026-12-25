@@ -362,3 +362,45 @@ Remote NPC death and fall must come only from the server, like the stock client.
     streamed players, within the server nametag draw distance. Show-nametags
     and draw distance now come from RPC 139.
 - [ ] Build, APK and device check pending.
+
+## Fix 2026-12-25: sync/damage packets, remote tracking, melee, knockdown, overlay
+- User report from build 111 on open.mp test server: remote player drawn in
+  the wrong place, stock punches/shots not seen or damaging us, car-hit NPC
+  walks while lying, nametags/health bars missing. Videos and logs analyzed.
+- Root causes and fixes:
+  - `SampOverlayView` was added at child index 0 of the RelativeLayout, which
+    is behind the SDL surface (child 0 shifted to 1). Nametags and textdraws
+    never drew. Now inserted at index 1 (above surface, below HUD controls).
+  - Remote players only sent/received 207 and 200. Added packet 206 bullet
+    sync (send on local gun fire, receive queue, gunshot event and damage to
+    local player when hitId is our id), packet 203 aim sync (send camera aim
+    every 500 ms, receive and use aimPos for remote gun task), and RPC 115
+    give/take damage from `CPedDamageResponseCalculator::ComputeDamageResponse`
+    (take when local victim, give when local inflictor; NPC victim damage is
+    skipped locally like stock). Player death RPC now sends killer id/weapon.
+  - Remote ped movement now targets the server position for all players,
+    snaps when standing still and error > 0.35 m, or error > 2 m / z > 1 m.
+    Removed the 2 m-ahead target and 1 m-capped pull that froze peds 4.6 m
+    away when the server stopped.
+  - Local on-foot sync sets KEY_FIRE when `GetMeleeAttack()` is active, so
+    stock clients see our punches. Remote unarmed KEY_FIRE near us (2.2 m)
+    plays ANIM_MELEE_UNARMED_1/ANIM_MELEE_ATTACK_1 and applies unarmed damage.
+  - Knocked-down remote peds clear the default GoTo task and are not snapped
+    to the moving server position while not standing.
+  - Nametag LOS flag from RPC 139 (`DisableNameTagLOS`) stored and used for
+    the overlay line-of-sight check.
+- Missing SA-MP client data found by research (ReSA AL API docs, stock mobile
+  source, open.mp NetCode): outgoing passenger sync 211, unoccupied sync 209,
+  trailer sync 210, weapons update 204, stats sync 205, marker sync 208,
+  spectate 212, enter/exit/interior/damage-vehicle RPCs, client check 103;
+  incoming weapons 204, stats 205 (money/drunk), markers 208, spectator 212,
+  RPC 88 special action, 80 per-player nametags, 79 explosion, 16 sound,
+  41/42 audio stream, 81/82 camera, 126/127 spectate, 55 death message,
+  18/20 money, 35 drunk level, 43 remove building, 48 virtual world,
+  145 ammo, 168 camera target.
+- [x] Android CI run `51843826593` passed (commit `228708e9e`).
+- [x] APK copied to `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-117.apk`.
+- [x] Test server run `51844764300` started.
+- [ ] Device check: nametag/health bar over stock player, close remote
+  position, stock shots/punches hurt us, our shots/punches hurt stock, NPC
+  car-hit knockdown recovers without walking while lying.
