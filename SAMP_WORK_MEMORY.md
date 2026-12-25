@@ -173,3 +173,13 @@ Remote NPC death and fall must come only from the server, like the stock client.
   vehicle weapon 49/50 (WeaponSlotData slot check), so car hits on an open.mp
   NPC stay a server-side body contact test.
 - Not compiled or device tested yet.
+- [x] Pushed commit `9a39969d1` to `samp-client` on token URL. Push CI runs
+  `51697506031` and `51697506022` cancelled.
+- [x] Manual Android build run `51697598976` passed. APK:
+  `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-103.apk` (artifact
+  `GTA-SA-Port-poarthy-26.1.6-samp-103.apk`).
+- [x] Server run `51697656066` started 2026-12-25T00:56:31Z, `samp_npc_car`,
+  30 min, address `100.69.148.77:7777` (new Tailscale IP). Probe passed.
+- [ ] Device check: install APK 103, join the server, drive the Turismo into
+  the standing target NPC (must die, fall, and respawn) and into the walker
+  (must not die). Check `rped debug` lines show `npc=1` and `err` near 0.
