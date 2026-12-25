@@ -153,3 +153,23 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [x] Server run `51682145013` started 2026-12-24T22:57:24Z, `samp_npc_car`,
   30 min, address `100.115.94.1:7777` (new Tailscale IP). Probe passed. User asked
   to open the server again.
+
+## Fix 2026-12-25: remote NPC sync and collision
+- Root cause found for "car hit does not kill NPC":
+  - RPC 137 PlayerJoin sets isNpc=1, but RPC 139 PlayerInit then calls
+    ResetWorldState(), which cleared isNpc back to 0. The isNpc snap branch
+    never ran.
+  - Remote NPC peds were created with SetUsesCollision(true) and a local go-to
+    task; the player car pushed the drawn target NPC 7.3 m north of the server
+    NPC at (-1296, 2510). The server hit test uses the server NPC position, so
+    no hit was logged.
+- Client fix (commit to follow):
+  - samp_client.cpp: keep isNpc flags across ResetWorldState in HandlePlayerInit.
+  - osw_linux.cpp: remote NPCs use SetUsesCollision(false). Each tick the NPC
+    ped is pinned to the server sync position and heading. The go-to task still
+    runs 2 m ahead in the server move direction only to play the walk anim.
+  - Non-NPC remote players keep the old collision and go-to behavior.
+- Server script unchanged: open.mp core rejects RPC 115 give-damage with
+  vehicle weapon 49/50 (WeaponSlotData slot check), so car hits on an open.mp
+  NPC stay a server-side body contact test.
+- Not compiled or device tested yet.

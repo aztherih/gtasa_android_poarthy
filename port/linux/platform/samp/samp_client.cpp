@@ -822,7 +822,14 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
 
     playerId_ = playerId;
     initCount_++;
+    // open.mp sends PlayerJoin before PlayerInit, so keep the isNpc flags the
+    // join messages set while the rest of the world state is reset.
+    bool npcFlags[SAMP_MAX_PLAYERS];
+    for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+        npcFlags[i] = remotePlayers_[i].isNpc;
     ResetWorldState();
+    for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+        remotePlayers_[i].isNpc = npcFlags[i];
     classCount_ = (int)spawnInfoCount;
     if (classCount_ > 256)
         classCount_ = 256;

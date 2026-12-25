@@ -1043,7 +1043,9 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             ped->SetPosition(CVector(pos[0], pos[1], groundZ));
             ped->SetHeading(headingRad);
             ped->SetCharCreatedBy(MISSION_CHAR);
-            ped->SetUsesCollision(true);
+            // Remote NPCs follow the server position exactly. Local collision
+            // must not push them away from the server hit check.
+            ped->SetUsesCollision(!isNpc);
             ped->GetPedIntelligence()->AddTaskDefault(
                 new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
             CWorld::Add(ped);
@@ -1147,7 +1149,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             slot->m_nPedFlags.bInVehicle = false;
             CCarEnterExit::RemoveCarSitAnim(*slot);
             slot->SetPedState(PED_IDLE);
-            slot->SetUsesCollision(true);
+            slot->SetUsesCollision(!isNpc);
             slot->GetPedIntelligence()->AddTaskDefault(
                 new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), true);
         }
@@ -1179,7 +1181,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             {
                 // The server ended the dead state without a new stream-in.
                 slot->SetPedState(PED_IDLE);
-                slot->SetUsesCollision(true);
+                slot->SetUsesCollision(!isNpc);
                 slot->m_nHealth = health > 0.0f ? health : 100.0f;
                 sampPlayerDeathPhase[i] = 0;
                 sampPlayerTeleportPending[i] = true;
@@ -1353,7 +1355,19 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float err = sqrtf(errX * errX + errY * errY);
         bool standing = slot->GetIsStanding();
         bool snapped = false;
-        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f || (isNpc && err > 2.0f))
+        // A remote NPC stays on the server sync position. Local collision is
+        // off, so the drawn NPC and the server NPC are at the same place.
+        if (isNpc && !sampPlayerTeleportPending[i] && fabsf(pedPos.z - groundZ) <= 3.0f)
+        {
+            slot->SetPosition(CVector(pos[0], pos[1], groundZ));
+            slot->SetHeading(headingRad);
+            pedPos = slot->GetPosition();
+            for (int k = 0; k < 3; ++k)
+                sampPlayerPrevPedPos[i][k] = k == 2 ? groundZ : pos[k];
+            sampPlayerTeleportPending[i] = false;
+            snapped = true;
+        }
+        if (!snapped && (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f))
         {
             slot->SetPosition(CVector(pos[0], pos[1], groundZ));
             slot->SetHeading(headingRad);
@@ -1407,15 +1421,16 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                         diry = cosf(headingRad);
                     }
                 }
-                // A server NPC runs to the server position so the drawn ped
-                // stays near the server hit check, like the stock client.
-                // Other remote players keep the server direction walk with a
-                // small, capped pull toward the server to fix drift.
+                // A server NPC is pinned to the server position above. Its
+                // go-to target is ahead of the move direction only to play the
+                // walk animation. Other remote players keep the server
+                // direction walk with a small, capped pull toward the server to
+                // fix drift.
                 CVector target;
                 float stopRadius = 0.3f;
                 if (isNpc)
                 {
-                    target = CVector(pos[0], pos[1], groundZ);
+                    target = CVector(pedPos.x + dirx * 2.0f, pedPos.y + diry * 2.0f, groundZ);
                     stopRadius = 0.15f;
                 }
                 else
