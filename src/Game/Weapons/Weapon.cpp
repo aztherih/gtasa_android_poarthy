@@ -1,3 +1,5 @@
+extern "C" void PortSampGameOnWeaponFire(void *pShooter, const float *origin, const float *hitPos,
+                                          void *pHitEntity, int weapon);
 #include "../Peds/PedIntelligence.h"
 #include <string.h>
 #include "Weapon.h"
@@ -770,8 +772,6 @@ bool CWeapon::FireInstantHit(CEntity *pEntity, CVector *pStartPosn, CVector *pBa
     }
 
     {
-        extern "C" void PortSampGameOnWeaponFire(void *pShooter, const float *origin, const float *hitPos,
-                                                 void *pHitEntity, int weapon);
         CVector fireHit = pHitEntity ? colPoint.GetPosition() : vecShotVector;
         PortSampGameOnWeaponFire((void *)pEntity, &vecShotGunBarrel.x, &fireHit.x, (void *)pHitEntity,
                                  (int)m_eWeaponType);

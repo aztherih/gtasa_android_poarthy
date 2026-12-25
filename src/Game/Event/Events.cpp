@@ -1,4 +1,6 @@
 #include <math.h>
+extern "C" int PortSampGameOnDamageResponse(void *pVictim, void *pInflictor, float damageFactor, int weapon,
+                                                 int piece);
 #include "Events.h"
 // right after Events.h, in the order of the original's copies: Events.h's (4abc30-4abd10), then EventHandler.h's
 // (4abd20), EventGroup.h's (4abd30), TaskAnims.h's (4abd40), TaskGoTo.h's (4abd50-4abd70), TaskAttack.h's
@@ -1098,8 +1100,6 @@ void CPedDamageResponseCalculator::ComputeDamageResponse(CPed *pVictim, CPedDama
     if (damageResponse.m_bDamageCalculated)
         return;
     {
-        extern "C" int PortSampGameOnDamageResponse(void *pVictim, void *pInflictor, float damageFactor, int weapon,
-                                                     int piece);
         if (PortSampGameOnDamageResponse((void *)pVictim, (void *)m_pInflictor, m_fRawDamage, (int)m_eWeaponUsed,
                                          (int)m_eHitZone))
         {
