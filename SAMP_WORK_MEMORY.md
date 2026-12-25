@@ -242,7 +242,27 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - The workflow probes the server on `127.0.0.1:7777` and then through the
   playit.gg address. Tailscale steps are removed. Logs artifact is now
   `samp-server-logs` (also holds `playit.log` and `playit.out`).
-- [ ] User: create the UDP tunnel for agent
-  `bc9a70a2-11cc-454b-86d5-d3b555b369e9` in the dashboard.
-- [ ] After the tunnel exists: run `samp_test` for 2 minutes and confirm the
-  address artifact and the playit.gg probe pass.
+- [x] User created the tunnel in the dashboard: name `GTASA SA-MP test
+  server`, UDP, local `127.0.0.1:7777`, display address
+  `lotion-ep.tun.ply.gg:58915` (IPv4 `147.185.221.220:58915`).
+- [x] Why playit failed before (found from the packet capture in run
+  `51720818652`): playit forwarded the public probe to `127.0.0.1:7777`
+  from a `127.x.x.x` source, and the server did not answer. The cause is
+  open.mp's port-keyed packet encryption: the client encrypts every packet
+  with the destination port, and the server decrypts with its configured
+  `network.port`. The client sent to port 58915 but the server used 7777, so
+  the server dropped every packet. It was not a playit or firewall issue.
+- [x] Fix in `.github/workflows/samp-server.yml`: resolve the playit.gg
+  address and port before the server starts, set `network.port` to that
+  public port, and add `sudo iptables -t nat -A OUTPUT -p udp -d 127.0.0.1
+  --dport 7777 -j REDIRECT --to-ports "$PLAYIT_PORT"` so the tunnel's
+  forward to local 7777 reaches the server on the public port. The local
+  probe now connects to `127.0.0.1:$PLAYIT_PORT`.
+- [x] Verified in run `51750071164` (5 min, `samp_test`): local probe passed,
+  and PlayitProbe joined through `147.185.221.220:58915` (server log line
+  `PlayitProbe has joined the server (0:127.82.0.36)`), received InitGame
+  and chat echo. The tunnel takes about 10 to 60 s to start forwarding, so
+  early probe attempts can fail before the tunnel is ready.
+- [ ] Device check: join `lotion-ep.tun.ply.gg:58915` (or
+  `147.185.221.220:58915`) from the Android client. Run `51751040969`
+  (`samp_test`, 20 min) started 2026-12-25T07:55:37Z.
