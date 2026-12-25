@@ -286,4 +286,13 @@ Remote NPC death and fall must come only from the server, like the stock client.
   Extrapolate from the last sync, interpolate position in about 66 ms,
   turn heading smoothly, zero move and turn speed, gas, brake and steer,
   snap when the error is over 6 m, 4 m in Z, or the car is flipped.
-- Not compiled or device tested yet.
+- [x] Pushed commit `4166b1449` to `samp-client` on token URL. Push CI run
+  `51775181345` cancelled.
+- [x] Manual Android build run `51775232759` passed. APK copied to
+  `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-107.apk`.
+- [x] Server run `51775870470` (`samp_test`, 30 min) started
+  2026-12-25T11:12:54Z, live until 11:42:54Z, address
+  `lotion-ep.tun.ply.gg:58915` (port 58915, password none).
+- [ ] Device check: install APK 107, join `lotion-ep.tun.ply.gg:58915`, and
+  check the Infernus is at the same place as in the stock client and moves
+  back and forth on the sand lane. Check the static Elegy stays at its spawn.
