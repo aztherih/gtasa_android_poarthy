@@ -187,7 +187,7 @@ jobs:
             echo "Server has a password; skipping the anonymous probe."
             exit 0
           fi
-          ./build/samp/samp_test_client 127.0.0.1 7777 LocalProbe
+          ./build/samp/samp_test_client 127.0.0.1 "$PLAYIT_PORT" LocalProbe
           ok=0
           for attempt in $(seq 1 12); do
             if ./build/samp/samp_test_client "$PLAYIT_V4" "$PLAYIT_PORT" PlayitProbe; then
