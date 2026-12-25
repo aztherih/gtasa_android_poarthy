@@ -221,3 +221,9 @@ Remote NPC death and fall must come only from the server, like the stock client.
   Turismo into the standing target NPC and the walker. Target must die, fall,
   respawn; walker must not die. Check NPC walk animation is back and the car
   does not pass through the NPC.
+- [x] Device check 2026-12-25 05:13 local (video
+  `Screenrecorder-2026-12-25-05-13-11-99.mp4`, APK 105): driving the Turismo
+  into the standing target NPC kills it. RPC 166 arrives (`id=30 npc=1`), the
+  fall/death animation plays, the body falls, and the server respawns the
+  target at (-1296, 2510). `rped debug` shows `npc=1`, target `err=0.00`,
+  walker `err` about 0.5 to 1.3 m while walking, walker health stays 100.
