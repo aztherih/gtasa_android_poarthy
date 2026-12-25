@@ -1097,6 +1097,21 @@ void CPedDamageResponseCalculator::ComputeDamageResponse(CPed *pVictim, CPedDama
 {
     if (damageResponse.m_bDamageCalculated)
         return;
+    {
+        extern "C" int PortSampGameOnDamageResponse(void *pVictim, void *pInflictor, float damageFactor, int weapon,
+                                                     int piece);
+        if (PortSampGameOnDamageResponse((void *)pVictim, (void *)m_pInflictor, m_fRawDamage, (int)m_eWeaponUsed,
+                                         (int)m_eHitZone))
+        {
+            damageResponse.m_fHealthLost = 0.0f;
+            damageResponse.m_fArmourLost = 0.0f;
+            damageResponse.m_bKilled = false;
+            damageResponse.m_bInstantKill = false;
+            damageResponse.m_bDamageCalculated = true;
+            damageResponse.m_bAffectsPed = false;
+            return;
+        }
+    }
     damageResponse.m_fHealthLost = 0.0f;
     damageResponse.m_fArmourLost = 0.0f;
     damageResponse.m_bKilled = false;

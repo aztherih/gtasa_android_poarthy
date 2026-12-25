@@ -132,8 +132,21 @@ typedef struct SampRemotePlayerInfo
     int animFlags;
     int isNpc;
     int dead;
+    int aimValid;
+    float aimPos[3];
+    float aimFront[3];
     SampAttachedInfo attached[SAMP_BRIDGE_MAX_ATTACHED];
 } SampRemotePlayerInfo;
+
+typedef struct SampBulletSyncInfo
+{
+    int shooterId;
+    int hitType;
+    int hitId;
+    float origin[3];
+    float hitPos[3];
+    int weapon;
+} SampBulletSyncInfo;
 
 typedef struct SampRemoteVehicleInfo
 {
@@ -320,7 +333,13 @@ void PortSampGetGameUpdate(SampGameUpdate* out);
 int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
                            int keys, int leftRight, int upDown, int weapon, int special);
 int PortSampGetShowNametags(void);
+int PortSampGetNametagLOS(void);
 float PortSampGetNametagDrawDistance(void);
+int PortSampSendBulletSync(int hitType, int hitId, const float origin[3], const float hitPos[3], int weapon);
+int PortSampSendAimSync(int camMode, const float front[3], const float camPos[3], float aimZ, int zoomWepState,
+                        int aspect);
+int PortSampSendGiveTakeDamage(int taking, int playerId, float damage, int weapon, int bodyPart);
+int PortSampPopBulletSync(SampBulletSyncInfo* out);
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                             float vehicleHealth, int health, int armour, int keys, int leftRight, int upDown,
                             int weapon, int siren, int landingGear);

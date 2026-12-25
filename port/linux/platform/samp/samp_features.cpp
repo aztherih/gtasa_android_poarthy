@@ -1015,6 +1015,66 @@ void SampClient::HandleScoresPings(RPCParameters* params)
     Log("RPC_SendPlayerScoresAndPings (155): %d players", scoreCount_);
 }
 
+void SampClient::HandleAimSyncPacket(BitStream& bs)
+{
+    uint16_t id = 0;
+    uint8_t camMode = 0;
+    float front[3], pos[3], aimZ = 0.0f;
+    uint8_t zoomWep = 0, aspect = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS || id == (uint16_t)playerId_)
+        return;
+    if (!bs.Read(camMode) || !bs.Read(front[0]) || !bs.Read(front[1]) || !bs.Read(front[2]) || !bs.Read(pos[0]) ||
+        !bs.Read(pos[1]) || !bs.Read(pos[2]) || !bs.Read(aimZ) || !bs.Read(zoomWep) || !bs.Read(aspect))
+        return;
+    SampRemotePlayer& p = remotePlayers_[id];
+    if (!p.active)
+        return;
+    p.aimValid = true;
+    for (int k = 0; k < 3; ++k)
+    {
+        p.aimFront[k] = front[k];
+        p.aimPos[k] = pos[k];
+    }
+    p.aimPos[2] += aimZ;
+    p.aimSerial++;
+}
+
+void SampClient::HandleBulletSyncPacket(BitStream& bs)
+{
+    uint16_t id = 0;
+    uint8_t hitType = 0;
+    uint16_t hitId = 0;
+    float origin[3], hitPos[3], offset[3];
+    uint8_t weapon = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS)
+        return;
+    if (!bs.Read(hitType) || !bs.Read(hitId) || !bs.Read(origin[0]) || !bs.Read(origin[1]) || !bs.Read(origin[2]) ||
+        !bs.Read(hitPos[0]) || !bs.Read(hitPos[1]) || !bs.Read(hitPos[2]) || !bs.Read(offset[0]) ||
+        !bs.Read(offset[1]) || !bs.Read(offset[2]) || !bs.Read(weapon))
+        return;
+    if (!remotePlayers_[id].active)
+        return;
+    SampBulletSync ev;
+    ev.shooterId = id;
+    ev.hitType = hitType;
+    ev.hitId = hitId;
+    for (int k = 0; k < 3; ++k)
+    {
+        ev.origin[k] = origin[k];
+        ev.hitPos[k] = hitPos[k];
+    }
+    ev.weapon = weapon;
+    if (bulletCount_ < 32)
+    {
+        int idx = (bulletHead_ + bulletCount_) % 32;
+        bulletQueue_[idx] = ev;
+        bulletCount_++;
+    }
+    Log("pkt206 bullet sync from=%u hitType=%u hitId=%u weapon=%u origin=(%.2f,%.2f,%.2f) hit=(%.2f,%.2f,%.2f)",
+        (unsigned)id, (unsigned)hitType, (unsigned)hitId, (unsigned)weapon, origin[0], origin[1], origin[2], hitPos[0],
+        hitPos[1], hitPos[2]);
+}
+
 // ---- server packets -------------------------------------------------------
 
 void SampClient::HandleVehicleSyncPacket(BitStream& bs)

@@ -769,6 +769,14 @@ bool CWeapon::FireInstantHit(CEntity *pEntity, CVector *pStartPosn, CVector *pBa
                            true, true, false, false);
     }
 
+    {
+        extern "C" void PortSampGameOnWeaponFire(void *pShooter, const float *origin, const float *hitPos,
+                                                 void *pHitEntity, int weapon);
+        CVector fireHit = pHitEntity ? colPoint.GetPosition() : vecShotVector;
+        PortSampGameOnWeaponFire((void *)pEntity, &vecShotGunBarrel.x, &fireHit.x, (void *)pHitEntity,
+                                 (int)m_eWeaponType);
+    }
+
     CEventGunShot eventGunShot(pEntity, vecShotOrigin, vecShotVector,
                                m_eWeaponType == WEAPONTYPE_PISTOL_SILENCED || m_eWeaponType == WEAPONTYPE_TEARGAS);
     GetEventGlobalGroup()->Add(eventGunShot, false);

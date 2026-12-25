@@ -441,6 +441,68 @@ float PortSampGetNametagDrawDistance(void)
     return dist;
 }
 
+int PortSampGetNametagLOS(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int los = g_client.NametagLOS() ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return los;
+}
+
+int PortSampSendBulletSync(int hitType, int hitId, const float origin[3], const float hitPos[3], int weapon)
+{
+    if (origin == NULL || hitPos == NULL)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendBulletSync(hitType, hitId, origin, hitPos, weapon) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendAimSync(int camMode, const float front[3], const float camPos[3], float aimZ, int zoomWepState,
+                        int aspect)
+{
+    if (front == NULL || camPos == NULL)
+        return 0;
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendAimSync((unsigned char)camMode, front, camPos, aimZ, (unsigned char)zoomWepState,
+                                  (unsigned char)aspect)
+                 ? 1
+                 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendGiveTakeDamage(int taking, int playerId, float damage, int weapon, int bodyPart)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendGiveTakeDamage(taking != 0, playerId, damage, weapon, bodyPart) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampPopBulletSync(SampBulletSyncInfo* out)
+{
+    if (out == NULL)
+        return 0;
+    SampBulletSync ev;
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.PopBulletSync(&ev) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    if (!ok)
+        return 0;
+    out->shooterId = ev.shooterId;
+    out->hitType = ev.hitType;
+    out->hitId = ev.hitId;
+    out->weapon = ev.weapon;
+    for (int k = 0; k < 3; ++k)
+    {
+        out->origin[k] = ev.origin[k];
+        out->hitPos[k] = ev.hitPos[k];
+    }
+    return 1;
+}
+
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                             float vehicleHealth, int health, int armour, int keys, int leftRight, int upDown,
                             int weapon, int siren, int landingGear)
@@ -514,6 +576,12 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     out->animFlags = p.animFlags;
     out->isNpc = p.isNpc ? 1 : 0;
     out->dead = p.dead ? 1 : 0;
+    out->aimValid = p.aimValid ? 1 : 0;
+    for (int k = 0; k < 3; ++k)
+    {
+        out->aimPos[k] = p.aimPos[k];
+        out->aimFront[k] = p.aimFront[k];
+    }
     for (int i = 0; i < SAMP_BRIDGE_MAX_ATTACHED; ++i)
     {
         const SampAttachedObject& a = p.attached[i];

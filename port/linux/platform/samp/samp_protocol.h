@@ -105,7 +105,8 @@ enum SampRpcId
     SAMP_RPC_SetPlayerGravity = 146,
     SAMP_RPC_SetPlayerVelocity = 90,
     SAMP_RPC_SetPlayerChatBubble = 59,
-    SAMP_RPC_RemoveBuilding = 43
+    SAMP_RPC_RemoveBuilding = 43,
+    SAMP_RPC_PlayerGiveTakeDamage = 115
 };
 
 enum SampPacketId

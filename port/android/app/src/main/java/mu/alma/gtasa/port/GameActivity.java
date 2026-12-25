@@ -357,8 +357,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             barParams.bottomMargin = (int) (14 * density);
             mLayout.addView(sampClassBar, barParams);
 
+            // Above the SDL surface (child 0) and below the Android HUD controls,
+            // so textdraws and nametags show over the game.
             sampOverlay = new SampOverlayView(this);
-            mLayout.addView(sampOverlay, 0, new RelativeLayout.LayoutParams(
+            mLayout.addView(sampOverlay, Math.min(1, mLayout.getChildCount()), new RelativeLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             sampGameTextOverlay = new TextView(this);

@@ -67,6 +67,16 @@ struct SampAttachedObject
     unsigned int colour2;
 };
 
+struct SampBulletSync
+{
+    int shooterId;
+    int hitType;
+    int hitId;
+    float origin[3];
+    float hitPos[3];
+    int weapon;
+};
+
 struct SampRemotePlayer
 {
     bool active;
@@ -89,6 +99,10 @@ struct SampRemotePlayer
     int vehicleId;
     bool isNpc;
     bool dead;  // server sent RPC 166; cleared on a new stream-in
+    bool aimValid;
+    float aimPos[3];
+    float aimFront[3];
+    unsigned int aimSerial;
     char name[SAMP_MAX_PLAYER_NAME + 1];
     SampAttachedObject attached[SAMP_MAX_ATTACHED];
 };
@@ -288,6 +302,14 @@ public:
     bool SendPickupPickedUp(int pickupId);
     // Player death notification (RPC 53). The server still owns respawn.
     bool SendPlayerDeath(int killerId, int weapon);
+    // Bullet sync (packet 206) and aim sync (packet 203), SA-MP 0.3.7 layout.
+    bool SendBulletSync(int hitType, int hitId, const float origin[3], const float hitPos[3], int weapon);
+    bool SendAimSync(unsigned char camMode, const float front[3], const float camPos[3], float aimZ,
+                     unsigned char zoomWepState, unsigned char aspect);
+    // Damage report (RPC 115): taking=1 for OnPlayerTakeDamage, 0 for OnPlayerGiveDamage.
+    bool SendGiveTakeDamage(bool taking, int playerId, float damage, int weapon, int bodyPart);
+    // Pops one received bullet sync event; returns false when the queue is empty.
+    bool PopBulletSync(SampBulletSync* out);
 
     SampState GetState() const { return state_; }
     int GetPlayerId() const { return playerId_; }
@@ -299,6 +321,7 @@ public:
     int GetWeather() const { return weather_; }
     bool ShowNametags() const { return showNametags_; }
     float GetNametagDrawDistance() const { return nametagDrawDistance_; }
+    bool NametagLOS() const { return nametagLOS_; }
     unsigned int GetJoinCount() const { return joinCount_; }
     unsigned int GetInitCount() const { return initCount_; }
     unsigned int GetChatCount() const { return chatCount_; }
@@ -574,6 +597,8 @@ private:
     void HandleConnectionAccepted(const unsigned char* data, int length);
     void HandleFootSyncPacket(RakNet::BitStream& bs);
     void HandleVehicleSyncPacket(RakNet::BitStream& bs);
+    void HandleAimSyncPacket(RakNet::BitStream& bs);
+    void HandleBulletSyncPacket(RakNet::BitStream& bs);
     void HandleEnterVehiclePacket(RakNet::BitStream& bs);
     void SendClientJoin(uint32_t challenge);
     void PushChat(int playerId, const char* text, unsigned int colour = 0xFFFFFFFFu);
@@ -588,6 +613,7 @@ private:
     char lastError_[128];
     char serverName_[65];
     bool showNametags_;
+    bool nametagLOS_;
     float nametagDrawDistance_;
     int playerId_;
     int worldHour_;
@@ -601,6 +627,9 @@ private:
     void* chatUser_;
     SampLogCallback logCallback_;
     void* logUser_;
+    SampBulletSync bulletQueue_[32];
+    int bulletHead_;
+    int bulletCount_;
     unsigned int packetCounts_[256];
     unsigned int packetTotals_[256];
     unsigned int vehicleSyncOk_;

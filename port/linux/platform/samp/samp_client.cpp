@@ -149,6 +149,7 @@ SampClient::SampClient()
     , state_(SAMP_STATE_DISCONNECTED)
     , passwordSent_(false)
     , showNametags_(true)
+    , nametagLOS_(false)
     , nametagDrawDistance_(70.0f)
     , playerId_(-1)
     , worldHour_(0)
@@ -230,7 +231,10 @@ void SampClient::ResetWorldState()
     scoreCount_ = 0;
     armedWeapon_ = 0;
     showNametags_ = true;
+    nametagLOS_ = false;
     nametagDrawDistance_ = 70.0f;
+    bulletHead_ = 0;
+    bulletCount_ = 0;
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
     {
         remotePlayers_[i].active = false;
@@ -247,6 +251,10 @@ void SampClient::ResetWorldState()
         remotePlayers_[i].vehicleId = -1;
         remotePlayers_[i].isNpc = false;
         remotePlayers_[i].dead = false;
+        remotePlayers_[i].aimValid = false;
+        remotePlayers_[i].aimPos[0] = remotePlayers_[i].aimPos[1] = remotePlayers_[i].aimPos[2] = 0.0f;
+        remotePlayers_[i].aimFront[0] = remotePlayers_[i].aimFront[1] = remotePlayers_[i].aimFront[2] = 0.0f;
+        remotePlayers_[i].aimSerial = 0;
         remotePlayers_[i].name[0] = 0;
         memset(remotePlayers_[i].attached, 0, sizeof(remotePlayers_[i].attached));
     }
@@ -536,6 +544,20 @@ void SampClient::Process()
             HandleVehicleSyncPacket(bs);
             break;
         }
+        case SAMP_PACKET_AimSync:
+        {
+            BitStream bs(packet->data, packet->length, false);
+            bs.IgnoreBits(8);
+            HandleAimSyncPacket(bs);
+            break;
+        }
+        case SAMP_PACKET_BulletSync:
+        {
+            BitStream bs(packet->data, packet->length, false);
+            bs.IgnoreBits(8);
+            HandleBulletSyncPacket(bs);
+            break;
+        }
         default:
             // Other packets (RPCs are handled by their callbacks; sync and other
             // game packets are counted and reported in the periodic stats line).
@@ -726,6 +748,72 @@ bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char
     return sent;
 }
 
+bool SampClient::SendBulletSync(int hitType, int hitId, const float origin[3], const float hitPos[3], int weapon)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_ || origin == NULL || hitPos == NULL)
+        return false;
+    BitStream bs;
+    bs.Write((uint8_t)SAMP_PACKET_BulletSync);
+    bs.Write((uint8_t)hitType);
+    bs.Write((uint16_t)hitId);
+    bs.Write(origin[0]);
+    bs.Write(origin[1]);
+    bs.Write(origin[2]);
+    bs.Write(hitPos[0]);
+    bs.Write(hitPos[1]);
+    bs.Write(hitPos[2]);
+    bs.Write(0.0f);
+    bs.Write(0.0f);
+    bs.Write(0.0f);
+    bs.Write((uint8_t)weapon);
+    return rak_->Send(&bs, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
+}
+
+bool SampClient::SendAimSync(unsigned char camMode, const float front[3], const float camPos[3], float aimZ,
+                             unsigned char zoomWepState, unsigned char aspect)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_ || front == NULL || camPos == NULL)
+        return false;
+    BitStream bs;
+    bs.Write((uint8_t)SAMP_PACKET_AimSync);
+    bs.Write((uint8_t)camMode);
+    bs.Write(front[0]);
+    bs.Write(front[1]);
+    bs.Write(front[2]);
+    bs.Write(camPos[0]);
+    bs.Write(camPos[1]);
+    bs.Write(camPos[2]);
+    bs.Write(aimZ);
+    bs.Write((uint8_t)zoomWepState);
+    bs.Write((uint8_t)aspect);
+    return rak_->Send(&bs, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 1);
+}
+
+bool SampClient::SendGiveTakeDamage(bool taking, int playerId, float damage, int weapon, int bodyPart)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
+        return false;
+    BitStream bs;
+    bs.Write((bool)taking);
+    bs.Write((uint16_t)playerId);
+    bs.Write((float)damage);
+    bs.Write((uint32_t)weapon);
+    bs.Write((uint32_t)bodyPart);
+    bool sent = rak_->RPC((RPCID)SAMP_RPC_PlayerGiveTakeDamage, &bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, false,
+                          UNASSIGNED_NETWORK_ID, NULL);
+    return sent;
+}
+
+bool SampClient::PopBulletSync(SampBulletSync* out)
+{
+    if (out == NULL || bulletCount_ <= 0)
+        return false;
+    *out = bulletQueue_[bulletHead_];
+    bulletHead_ = (bulletHead_ + 1) % 32;
+    bulletCount_--;
+    return true;
+}
+
 void SampClient::PushChat(int playerId, const char* text, unsigned int colour)
 {
     SampChatLine line;
@@ -805,6 +893,7 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
     float nametagDrawDistance = 0.0f;
     float gravity = 0.0f;
     uint32_t spawnInfoCount = 0;
+    bool disableNametagLOS = false;
 
     bs.ReadCompressed(flag);  // zone names
     bs.ReadCompressed(flag);  // player ped anims
@@ -814,7 +903,7 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
     bs.ReadCompressed(flag);  // stunt bonus
     bs.Read(nametagDrawDistance);  // nametag draw distance
     bs.ReadCompressed(flag);  // interior exits
-    bs.ReadCompressed(flag);  // nametag LOS
+    bs.ReadCompressed(disableNametagLOS);  // DisableNameTagLOS
     bs.ReadCompressed(flag);  // manual engine and lights
     bs.Read(spawnInfoCount);  // spawn info count
     bs.Read(playerId);
@@ -853,6 +942,7 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
         snprintf(remotePlayers_[i].name, sizeof(remotePlayers_[i].name), "%s", names[i]);
     }
     showNametags_ = showNametags;
+    nametagLOS_ = !disableNametagLOS;
     nametagDrawDistance_ = nametagDrawDistance;
     classCount_ = (int)spawnInfoCount;
     if (classCount_ > 256)
