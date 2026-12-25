@@ -208,3 +208,16 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - Server fix: `GetVehiclePlanarSpeed` now multiplies by 50 to return m/s.
   The gamemode compiles clean with the local open.mp Pawn compiler.
 - Build/test steps:
+- [x] Pushed commit `0d9440859` to `samp-client` on token URL. Push CI runs
+  `51701872108` and `51701872224` cancelled.
+- [x] Manual Android build run `51701926857` passed. APK:
+  `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-105.apk`.
+- [x] Server run `51701933117` started 2026-12-25T01:29:37Z, `samp_npc_car`,
+  30 min, address `100.111.28.52:7777` (new Tailscale IP). Probe passed.
+- [x] Confirmed from run `51697656066` logs (ended 01:26Z): 0 `server hit`
+  lines, player state 0 1 -> 2 at 01:01:11Z (driver accepted). The speed
+  threshold was the cause of the missing hit.
+- [ ] Device check: install APK 105, join `100.111.28.52:7777`. Drive the
+  Turismo into the standing target NPC and the walker. Target must die, fall,
+  respawn; walker must not die. Check NPC walk animation is back and the car
+  does not pass through the NPC.
