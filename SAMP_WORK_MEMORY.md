@@ -227,3 +227,22 @@ Remote NPC death and fall must come only from the server, like the stock client.
   fall/death animation plays, the body falls, and the server respawns the
   target at (-1296, 2510). `rped debug` shows `npc=1`, target `err=0.00`,
   walker `err` about 0.5 to 1.3 m while walking, walker health stays 100.
+
+## playit.gg tunnel for the test server (in place of Tailscale)
+- Repository secret `PLAYIT_SECRET_KEY` is set (source copy at
+  `/root/.playit_key`, never commit or echo it). Agent id:
+  `bc9a70a2-11cc-454b-86d5-d3b555b369e9`. This is a normal (assignable) agent
+  key, so the API is read-only. The tunnel must be created in the playit.gg
+  dashboard: UDP, local address `127.0.0.1`, local port `7777`.
+- `.github/workflows/samp-server.yml` now starts
+  `playit-linux-amd64` (v2.1.1) on the runner with
+  `--secret "$PLAYIT_SECRET_KEY"`, then reads `/v1/agents/rundata` with the
+  same key to find the enabled UDP tunnel for local port 7777 and its
+  `display_address`.
+- The workflow probes the server on `127.0.0.1:7777` and then through the
+  playit.gg address. Tailscale steps are removed. Logs artifact is now
+  `samp-server-logs` (also holds `playit.log` and `playit.out`).
+- [ ] User: create the UDP tunnel for agent
+  `bc9a70a2-11cc-454b-86d5-d3b555b369e9` in the dashboard.
+- [ ] After the tunnel exists: run `samp_test` for 2 minutes and confirm the
+  address artifact and the playit.gg probe pass.

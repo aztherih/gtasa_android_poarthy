@@ -1,4 +1,4 @@
-name: SA-MP test server (Tailscale)
+name: SA-MP test server (playit.gg)
 
 on:
   workflow_dispatch:
@@ -22,10 +22,11 @@ permissions:
 env:
   OMP_VERSION: v1.6.7.3218
   OMP_TARBALL: open.mp-linux-x86.tar.gz
+  PLAYIT_VERSION: v2.1.1
 
 jobs:
   test-server:
-    name: open.mp server on the tailnet
+    name: open.mp server on playit.gg
     runs-on: ubuntu-latest
     timeout-minutes: 420
 
@@ -58,16 +59,33 @@ jobs:
             -DRAKNET_SOURCE_DIR="$PWD/deps/raknet"
           cmake --build build/samp --target samp_test_client -j 4
 
-      - name: Join Tailscale
-        uses: tailscale/github-action@v2
-        with:
-          authkey: ${{ secrets.TS_AUTHKEY }}
+      - name: Start playit.gg tunnel agent
+        env:
+          PLAYIT_SECRET_KEY: ${{ secrets.PLAYIT_SECRET_KEY }}
+        run: |
+          if [ -z "$PLAYIT_SECRET_KEY" ]; then
+            echo "::error::Repository secret PLAYIT_SECRET_KEY is missing"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/playit"
+          curl -fsSL -o "$RUNNER_TEMP/playit/playitd" \
+            "https://github.com/playit-cloud/playit-agent/releases/download/${PLAYIT_VERSION}/playit-linux-amd64"
+          chmod +x "$RUNNER_TEMP/playit/playitd"
+          "$RUNNER_TEMP/playit/playitd" --secret "$PLAYIT_SECRET_KEY" \
+            --log-path "$GITHUB_WORKSPACE/playit.log" > "$GITHUB_WORKSPACE/playit.out" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/playit.pid"
+          sleep 3
+          if ! kill -0 "$(cat "$GITHUB_WORKSPACE/playit.pid")" 2>/dev/null; then
+            echo "::error::playit.gg agent stopped right after start"
+            cat "$GITHUB_WORKSPACE/playit.out" || true
+            cat "$GITHUB_WORKSPACE/playit.log" || true
+            exit 1
+          fi
+          echo "---- playit.log ----"
+          cat "$GITHUB_WORKSPACE/playit.log" 2>/dev/null || true
 
       - name: Start open.mp test server
         run: |
-          TS_IP=$(tailscale ip -4 | head -n 1)
-          echo "TS_IP=$TS_IP" >> "$GITHUB_ENV"
-          echo "TS_IP=$TS_IP" > "$RUNNER_TEMP/ts_ip.txt"
           cd deps/omp/Server
           cp "$GITHUB_WORKSPACE/port/linux/platform/samp/test-server/config.json" config.json
           GM="${{ inputs.gamemode }}"
@@ -93,19 +111,84 @@ jobs:
           grep -q "Legacy Network started" "$GITHUB_WORKSPACE/server.out"
           grep -q "OnGameModeInit: done" "$GITHUB_WORKSPACE/server.out"
 
-      - name: Probe the server over the tailnet interface
+      - name: Resolve the playit.gg address and probe the server
+        env:
+          PLAYIT_SECRET_KEY: ${{ secrets.PLAYIT_SECRET_KEY }}
         run: |
+          ADDR=$(python3 - <<'PY'
+          import json, os, sys, time, urllib.request
+
+          key = os.environ["PLAYIT_SECRET_KEY"].strip()
+          url = "https://api.playit.gg/v1/agents/rundata"
+          req = urllib.request.Request(
+              url,
+              data=b"{}",
+              headers={"Authorization": "Agent-Key " + key, "Content-Type": "application/json"},
+              method="POST",
+          )
+          address = ""
+          tunnels = []
+          for attempt in range(12):
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  data = json.load(resp).get("data", {})
+              tunnels = data.get("tunnels", [])
+              for tunnel in tunnels:
+                  fields = {f.get("name"): f.get("value") for f in tunnel.get("agent_config", {}).get("fields", [])}
+                  if (str(tunnel.get("port_type", "")).lower() in ("udp", "both")
+                          and str(fields.get("local_port")) == "7777"
+                          and not tunnel.get("disabled_reason")
+                          and tunnel.get("display_address")):
+                      address = tunnel["display_address"]
+                      break
+              if address:
+                  break
+              time.sleep(5)
+          if not address:
+              print("::error::No enabled UDP tunnel for local port 7777 is assigned to this playit.gg agent", file=sys.stderr)
+              print("Create one in the playit.gg dashboard: tunnel type UDP, local address 127.0.0.1, local port 7777", file=sys.stderr)
+              print("Tunnels seen: " + json.dumps(tunnels), file=sys.stderr)
+              sys.exit(1)
+          print(address)
+          PY
+          )
+          if [ -z "$ADDR" ]; then
+            echo "::error::Could not resolve the playit.gg address"
+            exit 1
+          fi
+          HOST="${ADDR%:*}"
+          PORT="${ADDR##*:}"
+          echo "PLAYIT_ADDRESS=$ADDR" >> "$GITHUB_ENV"
+          echo "PLAYIT_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "PLAYIT_PORT=$PORT" >> "$GITHUB_ENV"
+          echo "playit.gg address: $ADDR"
           if [ -n "${{ inputs.server_password }}" ]; then
             echo "Server has a password; skipping the anonymous probe."
-          else
-            ./build/samp/samp_test_client "$TS_IP" 7777 TailscaleProbe
+            exit 0
+          fi
+          ./build/samp/samp_test_client 127.0.0.1 7777 LocalProbe
+          ok=0
+          for attempt in 1 2 3 4 5 6; do
+            if ./build/samp/samp_test_client "$HOST" "$PORT" PlayitProbe; then
+              ok=1
+              break
+            fi
+            echo "playit.gg probe attempt $attempt failed; retrying in 5 s"
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::The server answered on localhost but not through the playit.gg tunnel"
+            echo "---- playit.out ----"
+            cat "$GITHUB_WORKSPACE/playit.out" || true
+            echo "---- playit.log ----"
+            cat "$GITHUB_WORKSPACE/playit.log" || true
+            exit 1
           fi
 
       - name: Publish connection details
         run: |
           {
-            echo "address=${TS_IP}:7777"
-            echo "port=7777"
+            echo "address=${PLAYIT_ADDRESS}"
+            echo "port=${PLAYIT_PORT}"
             echo "server_name=GTASA port SA-MP test server"
             if [ -n "${{ inputs.server_password }}" ]; then echo "password=required"; else echo "password=none"; fi
             echo "gamemode=${{ inputs.gamemode }} (samp_test=integrated demo, samp_ui=dialogs and world features, samp_login=password dialog menu, samp_npc_car=NPC car and server hit test)"
@@ -118,10 +201,9 @@ jobs:
             echo ""
             sed 's/^/- /' server-address.txt
             echo ""
-            echo "Join the same tailnet, then connect to the address above."
+            echo "The server is exposed to the internet through playit.gg. Connect to the address above."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "SERVER_ADDRESS=${TS_IP}:7777" >> "$GITHUB_ENV"
-          echo "::notice title=SA-MP test server address::${TS_IP}:7777"
+          echo "::notice title=SA-MP test server address::${PLAYIT_ADDRESS}"
 
       - name: Upload server address
         uses: actions/upload-artifact@v4
@@ -147,17 +229,25 @@ jobs:
           cat server.out || true
           echo "---- log.txt ----"
           cat deps/omp/Server/log.txt || true
+          echo "---- playit.out ----"
+          cat playit.out || true
+          echo "---- playit.log ----"
+          cat playit.log || true
 
-      - name: Stop server
+      - name: Stop server and playit.gg agent
         if: always()
-        run: kill "$(cat server.pid)" 2>/dev/null || true
+        run: |
+          kill "$(cat server.pid)" 2>/dev/null || true
+          kill "$(cat playit.pid)" 2>/dev/null || true
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: samp-tailnet-server-logs
+          name: samp-server-logs
           path: |
             server.out
             deps/omp/Server/log.txt
+            playit.out
+            playit.log
           if-no-files-found: warn
