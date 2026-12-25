@@ -68,7 +68,7 @@ jobs:
             exit 1
           fi
           docker run -d --name playit --network host \
-            -e SECRET_KEY -e PLAYIT_LOG=debug \
+            -e SECRET_KEY="$PLAYIT_SECRET_KEY" -e PLAYIT_LOG=debug \
             ghcr.io/playit-cloud/playit-agent:latest
           sleep 3
           if [ "$(docker inspect -f '{{.State.Running}}' playit)" != "true" ]; then
