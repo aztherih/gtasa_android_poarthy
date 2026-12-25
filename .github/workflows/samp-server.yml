@@ -62,29 +62,22 @@ jobs:
       - name: Start playit.gg tunnel agent
         env:
           PLAYIT_SECRET_KEY: ${{ secrets.PLAYIT_SECRET_KEY }}
-          PLAYIT_LOG: debug
         run: |
           if [ -z "$PLAYIT_SECRET_KEY" ]; then
             echo "::error::Repository secret PLAYIT_SECRET_KEY is missing"
             exit 1
           fi
-          mkdir -p "$RUNNER_TEMP/playit"
-          curl -fsSL -o "$RUNNER_TEMP/playit/playitd" \
-            "https://github.com/playit-cloud/playit-agent/releases/download/${PLAYIT_VERSION}/playit-linux-amd64"
-          chmod +x "$RUNNER_TEMP/playit/playitd"
-          "$RUNNER_TEMP/playit/playitd" --secret "$PLAYIT_SECRET_KEY" --platform-docker \
-            --socket-path "$RUNNER_TEMP/playit/playitd.sock" \
-            --log-path "$GITHUB_WORKSPACE/playit.log" > "$GITHUB_WORKSPACE/playit.out" 2>&1 &
-          echo $! > "$GITHUB_WORKSPACE/playit.pid"
+          docker run -d --name playit --network host \
+            -e SECRET_KEY -e PLAYIT_LOG=debug \
+            ghcr.io/playit-cloud/playit-agent:latest
           sleep 3
-          if ! kill -0 "$(cat "$GITHUB_WORKSPACE/playit.pid")" 2>/dev/null; then
-            echo "::error::playit.gg agent stopped right after start"
-            cat "$GITHUB_WORKSPACE/playit.out" || true
-            cat "$GITHUB_WORKSPACE/playit.log" || true
+          if [ "$(docker inspect -f '{{.State.Running}}' playit)" != "true" ]; then
+            echo "::error::playit.gg agent container stopped right after start"
+            docker logs playit || true
             exit 1
           fi
-          echo "---- playit.log ----"
-          cat "$GITHUB_WORKSPACE/playit.log" 2>/dev/null || true
+          echo "---- playit logs ----"
+          docker logs playit 2>&1 || true
 
       - name: Start open.mp test server
         run: |
@@ -173,7 +166,7 @@ jobs:
           fi
           ./build/samp/samp_test_client 127.0.0.1 7777 LocalProbe
           ok=0
-          for attempt in $(seq 1 24); do
+          for attempt in 1 2 3 4 5 6; do
             if ./build/samp/samp_test_client "$V4" "$PORT" PlayitProbe; then
               ok=1
               break
@@ -183,10 +176,8 @@ jobs:
           done
           if [ "$ok" -ne 1 ]; then
             echo "::error::The server answered on localhost but not through the playit.gg tunnel"
-            echo "---- playit.out ----"
-            cat "$GITHUB_WORKSPACE/playit.out" || true
-            echo "---- playit.log ----"
-            cat "$GITHUB_WORKSPACE/playit.log" || true
+            echo "---- playit logs ----"
+            docker logs playit 2>&1 || true
             exit 1
           fi
 
@@ -235,16 +226,15 @@ jobs:
           cat server.out || true
           echo "---- log.txt ----"
           cat deps/omp/Server/log.txt || true
-          echo "---- playit.out ----"
-          cat playit.out || true
-          echo "---- playit.log ----"
+          echo "---- playit logs ----"
+          docker logs playit > playit.log 2>&1 || true
           cat playit.log || true
 
       - name: Stop server and playit.gg agent
         if: always()
         run: |
           kill "$(cat server.pid)" 2>/dev/null || true
-          kill "$(cat playit.pid)" 2>/dev/null || true
+          docker rm -f playit 2>/dev/null || true
 
       - name: Upload logs
         if: always()
@@ -254,6 +244,5 @@ jobs:
           path: |
             server.out
             deps/omp/Server/log.txt
-            playit.out
             playit.log
           if-no-files-found: warn
