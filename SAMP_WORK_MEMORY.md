@@ -293,6 +293,39 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [x] Server run `51775870470` (`samp_test`, 30 min) started
   2026-12-25T11:12:54Z, live until 11:42:54Z, address
   `lotion-ep.tun.ply.gg:58915` (port 58915, password none).
-- [ ] Device check: install APK 107, join `lotion-ep.tun.ply.gg:58915`, and
-  check the Infernus is at the same place as in the stock client and moves
-  back and forth on the sand lane. Check the static Elegy stays at its spawn.
+- [x] Device check APK 107: the user confirmed the remote Infernus now stays
+  on the server path (car issue fixed).
+
+## Fix 2026-12-25: invisible real player, walk animation, car hits on NPCs
+- Device check 2026-12-25 14:53 local (video
+  `Screenrecorder-2026-12-25-14-53-34-279.mp4`, run `51775870470`):
+  - Real player id 1 (`poarthy_28`, stock client) was never drawn on our
+    client. Log shows `RPC_PlayerStreamIn (32): id=1 skin=0`; our tick skipped
+    every remote player with `skin <= 0`. Skin 0 is the valid CJ skin. Also
+    `HandleFootSyncPacket` created players on sync without a stream-in.
+  - The stock client saw our player at the right place, but with no walk
+    animation. Our sync sent `keys=0`, left/right analog 0 and up/down analog
+    0. The stock client drives remote peds with those fields.
+  - A car hitting a remote NPC did not knock it down or damage it. The four
+    `PortSampIsRemotePed` hooks blocked local collision events and damage
+    responses for remote peds.
+- Client fix:
+  - `samp_client.cpp`: `HandleFootSyncPacket` ignores players that are not
+    streamed in (no more auto-create with skin 0).
+  - `osw_linux.cpp`: remote players with skin 0 are allowed. Model 0 (CJ) gets
+    the dressed player clump (`SampEnsureModel0Clothes`). A skin change
+    rebuilds the ped.
+  - `osw_linux.cpp`, `samp_client.cpp`, `samp_features.cpp`,
+    `samp_bridge.*`: on-foot (207) and in-car (200) sync now send the real
+    pad keys (fire, sprint, jump, crouch, walk, aim, enter/exit, vehicle
+    controls) and the signed stick values, like the stock client.
+  - Removed `PortSampIsRemotePed` and its four hooks (`Events.cpp`,
+    `EventHandler.cpp`, `PedIntelligence.cpp`, `osw_linux.cpp`). Remote peds
+    now run normal GTA hit and collision reactions. Alive remote ped health is
+    pinned to 1000 each tick like the stock client, so local hits make the
+    ped fall/react but death stays server-owned (RPC 166). NPC snap is skipped
+    while the ped is not standing, so a knocked-down ped is not pulled up.
+- Server script unchanged.
+- [ ] Build, then device check: see the stock player on our client, see our
+  walk/run/jump animation on the stock client, and hit an NPC with a car to
+  see it fall, get run over and get up (or die only on the server kill).

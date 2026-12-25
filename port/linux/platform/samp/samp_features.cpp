@@ -149,15 +149,16 @@ bool SampClient::SendPlayerDeath(int killerId, int weapon)
 
 bool SampClient::SendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                                  float vehicleHealth, unsigned char health, unsigned char armour, unsigned short keys,
-                                 unsigned char weapon, unsigned char siren, unsigned char landingGear)
+                                 unsigned short leftRight, unsigned short upDown, unsigned char weapon, unsigned char siren,
+                                 unsigned char landingGear)
 {
     if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
         return false;
     BitStream bs;
     bs.Write((uint8_t)SAMP_PACKET_VehicleSync);
     bs.Write((uint16_t)vehicleId);
-    bs.Write((uint16_t)0);  // left/right analog
-    bs.Write((uint16_t)0);  // up/down analog
+    bs.Write(leftRight);  // left/right analog
+    bs.Write(upDown);     // up/down analog
     bs.Write((uint16_t)keys);
     bs.Write(rotation[0]);
     bs.Write(rotation[1]);

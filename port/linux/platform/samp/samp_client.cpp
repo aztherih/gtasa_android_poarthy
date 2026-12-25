@@ -678,15 +678,16 @@ bool SampClient::RequestSpawn()
 }
 
 bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
-                                const float velocity[3], unsigned short keys, unsigned char weapon)
+                                const float velocity[3], unsigned short keys, unsigned short leftRight,
+                                unsigned short upDown, unsigned char weapon)
 {
     if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
         return false;
 
     BitStream bs;
     bs.Write((uint8_t)SAMP_PACKET_PlayerSync);
-    bs.Write((uint16_t)0);  // left/right analog
-    bs.Write((uint16_t)0);  // up/down analog
+    bs.Write(leftRight);  // left/right analog
+    bs.Write(upDown);     // up/down analog
     bs.Write(keys);
     bs.Write(pos[0]);
     bs.Write(pos[1]);
@@ -1540,6 +1541,10 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     uint16_t id = 0;
     if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS || id == (uint16_t)playerId_)
         return;
+    // Only streamed-in players exist locally, like the stock client. Position
+    // and skin come from RPC 32 PlayerStreamIn; skin 0 is the valid CJ skin.
+    if (!remotePlayers_[id].active)
+        return;
     uint16_t leftRight = 0, upDown = 0, keys = 0;
     bool has = false;
     if (!bs.Read(has))
@@ -1600,14 +1605,6 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     }
 
     SampRemotePlayer& p = remotePlayers_[id];
-    if (!p.active)
-    {
-        p.active = true;
-        p.id = id;
-        p.skin = 0;
-        p.colour = 0xFFFFFFFFu;
-        p.vehicleId = -1;
-    }
     p.pos[0] = pos[0];
     p.pos[1] = pos[1];
     p.pos[2] = pos[2];

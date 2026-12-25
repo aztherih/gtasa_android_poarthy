@@ -504,13 +504,9 @@ void CEventHandler::FlushImmediately()
     m_history.Flush();
 }
 
-extern "C" int PortSampIsRemotePed(const void *ped);
-
 void CEventHandler::ComputeEventResponseTask(CEvent *pEvent, CTask *pAbortedTaskEventResponse)
 {
     ResetResponse();
-    if (PortSampIsRemotePed(m_pPed))
-        return;
 
     CTask *pTaskActive = m_pPed->GetPedIntelligence()->GetTaskActive();
     CTask *pTaskActiveSimplest = pTaskActive ? m_pPed->GetPedIntelligence()->GetTaskActiveSimplest() : NULL;

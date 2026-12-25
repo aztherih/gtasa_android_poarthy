@@ -310,10 +310,10 @@ typedef struct SampScoreInfo
 
 void PortSampGetGameUpdate(SampGameUpdate* out);
 int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
-                           int keys, int weapon);
+                           int keys, int leftRight, int upDown, int weapon);
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
-                            float vehicleHealth, int health, int armour, int keys, int weapon, int siren,
-                            int landingGear);
+                            float vehicleHealth, int health, int armour, int keys, int leftRight, int upDown,
+                            int weapon, int siren, int landingGear);
 int PortSampGetRemotePlayerCount(void);
 int PortSampGetRemoteVehicleCount(void);
 int PortSampGetRemoteActorCount(void);

@@ -403,7 +403,7 @@ void PortSampGetGameUpdate(SampGameUpdate* out)
 }
 
 int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
-                           int keys, int weapon)
+                           int keys, int leftRight, int upDown, int weapon)
 {
     if (pos == NULL || velocity == NULL)
         return 0;
@@ -417,7 +417,8 @@ int PortSampSendOnFootSync(const float pos[3], float heading, int health, int ar
         armour = 255;
     pthread_mutex_lock(&g_mutex);
     int ok = g_client.SendOnFootSync(pos, heading, (unsigned char)health, (unsigned char)armour, velocity,
-                                     (unsigned short)keys, (unsigned char)(weapon & 0xFF))
+                                     (unsigned short)keys, (unsigned short)leftRight, (unsigned short)upDown,
+                                     (unsigned char)(weapon & 0xFF))
                  ? 1
                  : 0;
     pthread_mutex_unlock(&g_mutex);
@@ -425,8 +426,8 @@ int PortSampSendOnFootSync(const float pos[3], float heading, int health, int ar
 }
 
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
-                            float vehicleHealth, int health, int armour, int keys, int weapon, int siren,
-                            int landingGear)
+                            float vehicleHealth, int health, int armour, int keys, int leftRight, int upDown,
+                            int weapon, int siren, int landingGear)
 {
     if (pos == NULL || rotation == NULL || velocity == NULL)
         return 0;
@@ -440,7 +441,8 @@ int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotat
         armour = 255;
     pthread_mutex_lock(&g_mutex);
     int ok = g_client.SendVehicleSync(vehicleId, pos, rotation, velocity, vehicleHealth, (unsigned char)health,
-                                      (unsigned char)armour, (unsigned short)keys, (unsigned char)(weapon & 0xFF),
+                                      (unsigned char)armour, (unsigned short)keys, (unsigned short)leftRight,
+                                      (unsigned short)upDown, (unsigned char)(weapon & 0xFF),
                                       (unsigned char)(siren & 0xFF), (unsigned char)(landingGear & 0xFF))
                  ? 1
                  : 0;

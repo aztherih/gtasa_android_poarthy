@@ -2295,14 +2295,8 @@ CEventScanner::~CEventScanner()
 // if/else (each value stored in its own arm), the standing impulse's MAX compares 0 first, the object case divides
 // before it multiplies, m_bAlreadyHitByCar is cleared at the end, and the events take ped.m_fDamageImpulseMagnitude and
 // ped.m_pDamageEntity (libGTASA's DWARF has no getter inlined in any event block, and the getter's float leaves a $T).
-extern "C" int PortSampIsRemotePed(const void *ped);
-
 void CCollisionEventScanner::ScanForCollisionEvents(CPed &ped, CEventGroup *pEventGroup)
 {
-    // Remote SA-MP peds are server-driven. Do not run local car hits or bump
-    // reactions on them; collision still stops them in the physics step.
-    if (PortSampIsRemotePed(&ped))
-        return;
     if (ped.GetDamageEntity() && ped.GetDamageImpulseMagnitude() != 0.0f)
     {
         const int iMoveState = ped.GetPedIntelligence()->GetMoveStateFromGoToTask();

@@ -468,6 +468,7 @@ static bool sampPlayerTeleportPending[SAMP_MAX_PLAYERS];
 static float sampPlayerAnimSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerPrevPedPos[SAMP_MAX_PLAYERS][3];
 static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
+static int sampPlayerModel[SAMP_MAX_PLAYERS];
 static int sampPlayerDeathPhase[SAMP_MAX_PLAYERS];  // 0 alive, 1 falling, 2 corpse
 static unsigned long long sampPlayerDeathMs[SAMP_MAX_PLAYERS];
 static unsigned long long sampPlayerLastDebugMs[SAMP_MAX_PLAYERS];
@@ -572,6 +573,90 @@ static bool SampLoadPedModel(int skin)
     }
     CStreaming::LoadAllRequestedModels(false);
     return CStreaming::HasModelLoaded(skin);
+}
+
+// Skin 0 is CJ. His visible model is built from player.img clothes, so the
+// shared model 0 clump must be dressed before a remote ped can use it. The
+// local player's clothes are the default look, as on the stock client.
+extern CPedClothesDesc gOldClothesState;
+static bool sampModel0ClothesBuilt = false;
+
+static void SampEnsureModel0Clothes(void)
+{
+    if (sampModel0ClothesBuilt)
+        return;
+    CPlayerPed *local = FindPlayerPed();
+    if (local == NULL || local->GetPlayerData() == NULL || local->GetPlayerData()->m_pClothes == NULL)
+        return;
+    CPedClothesDesc *clothes = local->GetPlayerData()->m_pClothes;
+    if (clothes->GetModel(CLOTHES_SHIRT) == 0 && clothes->GetModel(CLOTHES_TROUSERS) == 0 &&
+        clothes->GetModel(CLOTHES_SHOES) == 0)
+    {
+        clothes->SetTextureAndModel("vest", "vest", CLOTHES_TEX_SHIRT);
+        clothes->SetTextureAndModel("player_face", "head", CLOTHES_TEX_HEAD);
+        clothes->SetTextureAndModel("jeansdenim", "jeans", CLOTHES_TEX_TROUSERS);
+        clothes->SetTextureAndModel("sneakerbincblk", "sneaker", CLOTHES_TEX_SHOES);
+    }
+    if (local->m_nModelIndex != 0)
+        CClothes::ConstructPedModel(0, *clothes, &gOldClothesState, false);
+    sampModel0ClothesBuilt = true;
+}
+
+// SA-MP on-foot and in-car sync carries the pad keys, like the stock client.
+// The remote clients use them to play the walk, run and action animations.
+static void SampReadLocalSyncInput(int inVehicle, int *leftRight, int *upDown, int *keys)
+{
+    int lr = 0, ud = 0;
+    unsigned short k = 0;
+    CPad *pad = CPad::GetPad(0);
+    if (pad != NULL)
+    {
+        if (inVehicle)
+        {
+            lr = pad->GetSteeringLeftRight();
+            ud = pad->GetSteeringUpDown();
+            if (pad->GetAccelerate() > 0)
+                k |= 8;  // KEY_SPRINT = accelerate
+            if (pad->GetBrake() > 0)
+                k |= 32;  // KEY_JUMP = brake
+            if (pad->GetHandBrake() > 0)
+                k |= 128;  // KEY_HANDBRAKE
+            if (pad->GetWeapon(NULL) != 0)
+                k |= 4;  // KEY_FIRE
+            if (pad->GetHorn())
+                k |= 2;  // KEY_CROUCH = horn
+            if (pad->GetLookRight())
+                k |= 64;  // KEY_LOOK_RIGHT
+            if (pad->GetLookLeft())
+                k |= 256;  // KEY_LOOK_LEFT
+            if (pad->GetLookBehindForCar())
+                k |= 512;  // KEY_LOOK_BEHIND
+            if (pad->GetExitVehicle())
+                k |= 16;  // KEY_SECONDARY_ATTACK = enter/exit
+        }
+        else
+        {
+            lr = pad->GetPedWalkLeftRight();
+            ud = pad->GetPedWalkUpDown();
+            if (pad->GetWeapon(NULL) != 0)
+                k |= 4;  // KEY_FIRE
+            if (pad->GetSprint())
+                k |= 8;  // KEY_SPRINT
+            if (pad->GetJump())
+                k |= 32;  // KEY_JUMP
+            if (pad->GetDuck())
+                k |= 2;  // KEY_CROUCH
+            if (pad->GetTarget())
+                k |= 128;  // KEY_HANDBRAKE / aim
+            if (pad->GetExitVehicle())
+                k |= 16;  // KEY_SECONDARY_ATTACK = enter/exit
+            if (pad->GetPedWalk())
+                k |= 1024;  // KEY_WALK
+        }
+    }
+    *leftRight = (int)(int16)lr;
+    *upDown = (int)(int16)ud;
+    *keys = (int)k;
 }
 
 static void SampTickRemoteVehicles(unsigned long long now)
@@ -931,8 +1016,6 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         {
             SampRemotePlayerInfo p;
             active = PortSampGetRemotePlayer(i, &p) != 0;
-            if (active && p.skin <= 0)
-                active = false;  // skin not received yet
             for (int k = 0; k < 3; ++k)
             {
                 pos[k] = p.pos[k];
@@ -953,6 +1036,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerHasRender[i] = false;
                 sampPlayerDeathPhase[i] = 0;
                 sampPlayerLastDebugMs[i] = 0;
+                sampPlayerModel[i] = -1;
             }
             if (slot != NULL)
             {
@@ -974,6 +1058,27 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             }
             continue;
         }
+        if (!actors && slot != NULL && sampPlayerModel[i] != skin)
+        {
+            // The server changed this player's skin: rebuild the ped.
+            if (slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL)
+            {
+                CVehicle *oldVehicle = slot->m_pMyVehicle;
+                if (oldVehicle->pDriver == slot)
+                    oldVehicle->SetDriver(NULL);
+                oldVehicle->RemovePassenger(slot);
+                CCarEnterExit::RemoveCarSitAnim(*slot);
+                slot->m_pMyVehicle = NULL;
+                slot->m_nPedFlags.bInVehicle = false;
+            }
+            CWorld::Remove(slot);
+            CWorld::RemoveReferencesToDeletedObject(slot);
+            delete slot;
+            slot = NULL;
+            sampPlayerHasRender[i] = false;
+            sampPlayerDeathPhase[i] = 0;
+            sampPlayerModel[i] = -1;
+        }
         float *lastPos = actors ? sampActorPos[i] : sampPlayerPos[i];
         float &lastAngle = actors ? sampActorAngle[i] : sampPlayerAngle[i];
         float headingRad = angle * degToRad;
@@ -981,6 +1086,8 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         {
             if (!SampLoadPedModel(skin))
                 continue;
+            if (skin == 0)
+                SampEnsureModel0Clothes();
             float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2], pos[2]);
             CCivilianPed *ped = new CCivilianPed(PEDTYPE_CIVMALE, (UInt32)skin);
             ped->SetPosition(CVector(pos[0], pos[1], groundZ));
@@ -1020,6 +1127,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerMoveState[i] = PEDMOVE_STILL;
                 sampPlayerDeathPhase[i] = 0;
                 sampPlayerLastDebugMs[i] = 0;
+                sampPlayerModel[i] = skin;
             }
             char line[128];
             snprintf(line, sizeof(line), "created remote %s id=%d skin=%d z=%.2f", actors ? "actor" : "player", i,
@@ -1162,11 +1270,12 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             continue;
         }
 
-        // Remote players run normal ped physics and a go-to task. Collision
-        // stays on so walls stop them and cars push them, but local damage and
-        // collision events are ignored for remote peds: the server owns their
-        // health and movement. Use the server velocity directly for speed and
-        // direction; packet arrival time jitters on a high latency link.
+        // Remote players run normal ped physics, hit reactions and a go-to
+        // task, like the stock client. Health is pinned high so local car hits
+        // make the ped fall and react but never kill it; death comes only from
+        // the server. Use the server velocity for speed and direction; packet
+        // arrival time jitters on a high latency link.
+        slot->m_nHealth = 1000.0f;
         float serverVx = 0.0f, serverVy = 0.0f, serverSpeed = 0.0f;
         // open.mp NPC sync sends velocity in m/ms (walk 1.55, jog 5.64,
         // sprint 9.27 m/s after scaling). Our own local sync sends GTA's
@@ -1296,7 +1405,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float err = sqrtf(errX * errX + errY * errY);
         bool standing = slot->GetIsStanding();
         bool snapped = false;
-        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f || (isNpc && err > 2.0f))
+        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f || (isNpc && standing && err > 2.0f))
         {
             slot->SetPosition(CVector(pos[0], pos[1], groundZ));
             slot->SetHeading(headingRad);
@@ -2014,6 +2123,7 @@ static void PortSampTick(void)
                 int weapon = (int)ped->GetWeapon()->GetWeaponType();
                 CVehicle *localVehicle = FindPlayerVehicle(0);
                 int serverVehicleId = SampFindVehicleServerId(localVehicle);
+                int keys = 0, leftRight = 0, upDown = 0;
                 if (localVehicle != NULL && serverVehicleId >= 0)
                 {
                     CVector pos = localVehicle->GetPosition();
@@ -2023,8 +2133,10 @@ static void PortSampTick(void)
                     float heading = localVehicle->GetHeading();
                     float half = heading * 0.5f;
                     const float rot[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
-                    PortSampSendVehicleSync(serverVehicleId, p, rot, v, localVehicle->m_nHealth, health, armour, 0,
-                                            weapon, localVehicle->m_nVehicleFlags.bSirenOrAlarm ? 1 : 0, 0);
+                    SampReadLocalSyncInput(1, &leftRight, &upDown, &keys);
+                    PortSampSendVehicleSync(serverVehicleId, p, rot, v, localVehicle->m_nHealth, health, armour, keys,
+                                            leftRight, upDown, weapon,
+                                            localVehicle->m_nVehicleFlags.bSirenOrAlarm ? 1 : 0, 0);
                 }
                 else
                 {
@@ -2032,7 +2144,9 @@ static void PortSampTick(void)
                     CVector &vel = ped->GetMoveSpeed();
                     const float p[3] = {pos.x, pos.y, pos.z};
                     const float v[3] = {vel.x, vel.y, vel.z};
-                    PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, 0, weapon);
+                    SampReadLocalSyncInput(0, &leftRight, &upDown, &keys);
+                    PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, keys,
+                                           leftRight, upDown, weapon);
                 }
             }
             if (now - lastDiag >= 2000)
@@ -2111,30 +2225,6 @@ extern "C" float PortSampGetPedAnimSpeed(void *ped)
 #endif
     (void)ped;
     return 0.0f;
-}
-
-// Remote SA-MP players and NPCs are controlled by the server. Local damage
-// and collision responses must not run on them.
-extern "C" int PortSampIsRemotePed(const void *ped)
-{
-#ifdef GTASA_PORT_SAMP
-    if (ped != NULL)
-    {
-        for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
-        {
-            if (sampPlayers[i] == ped)
-                return 1;
-        }
-        for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
-        {
-            if (sampActors[i] == ped)
-                return 1;
-        }
-    }
-#else
-    (void)ped;
-#endif
-    return 0;
 }
 
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----

@@ -272,11 +272,13 @@ public:
     bool RequestScores();
     // Client-to-server on-foot sync (packet 207) in SA-MP 0.3.7 layout.
     bool SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
-                        const float velocity[3], unsigned short keys, unsigned char weapon = 0);
+                        const float velocity[3], unsigned short keys, unsigned short leftRight, unsigned short upDown,
+                        unsigned char weapon = 0);
     // Client-to-server driver sync (packet 200) in SA-MP 0.3.7 layout.
     bool SendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                          float vehicleHealth, unsigned char health, unsigned char armour, unsigned short keys,
-                         unsigned char weapon = 0, unsigned char siren = 0, unsigned char landingGear = 0);
+                         unsigned short leftRight, unsigned short upDown, unsigned char weapon = 0,
+                         unsigned char siren = 0, unsigned char landingGear = 0);
     // Pickup pickup notification (RPC 131).
     bool SendPickupPickedUp(int pickupId);
     // Player death notification (RPC 53). The server still owns respawn.
