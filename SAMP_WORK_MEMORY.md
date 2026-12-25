@@ -326,6 +326,10 @@ Remote NPC death and fall must come only from the server, like the stock client.
     ped fall/react but death stays server-owned (RPC 166). NPC snap is skipped
     while the ped is not standing, so a knocked-down ped is not pulled up.
 - Server script unchanged.
-- [ ] Build, then device check: see the stock player on our client, see our
+- [x] Android CI build run `51795470494` passed (commit `48c99ae46`).
+- [x] APK copied to `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-109.apk`.
+- [x] Test server run `51795536497` at `lotion-ep.tun.ply.gg:58915`
+  (started 2026-12-25T13:55:21Z, 30 minutes).
+- [ ] Device check: see the stock player on our client, see our
   walk/run/jump animation on the stock client, and hit an NPC with a car to
   see it fall, get run over and get up (or die only on the server kill).
