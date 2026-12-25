@@ -148,6 +148,8 @@ SampClient::SampClient()
     : rak_(NULL)
     , state_(SAMP_STATE_DISCONNECTED)
     , passwordSent_(false)
+    , showNametags_(true)
+    , nametagDrawDistance_(70.0f)
     , playerId_(-1)
     , worldHour_(0)
     , worldMinute_(0)
@@ -227,6 +229,8 @@ void SampClient::ResetWorldState()
     scoreSerial_ = 0;
     scoreCount_ = 0;
     armedWeapon_ = 0;
+    showNametags_ = true;
+    nametagDrawDistance_ = 70.0f;
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
     {
         remotePlayers_[i].active = false;
@@ -234,11 +238,16 @@ void SampClient::ResetWorldState()
         remotePlayers_[i].health = 100.0f;
         remotePlayers_[i].armour = 0.0f;
         remotePlayers_[i].weapon = 0;
+        remotePlayers_[i].keys = 0;
+        remotePlayers_[i].leftRight = 0;
+        remotePlayers_[i].upDown = 0;
+        remotePlayers_[i].special = 0;
         remotePlayers_[i].animId = 0;
         remotePlayers_[i].animFlags = 0;
         remotePlayers_[i].vehicleId = -1;
         remotePlayers_[i].isNpc = false;
         remotePlayers_[i].dead = false;
+        remotePlayers_[i].name[0] = 0;
         memset(remotePlayers_[i].attached, 0, sizeof(remotePlayers_[i].attached));
     }
     for (int i = 0; i < SAMP_MAX_VEHICLES; ++i)
@@ -679,7 +688,7 @@ bool SampClient::RequestSpawn()
 
 bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
                                 const float velocity[3], unsigned short keys, unsigned short leftRight,
-                                unsigned short upDown, unsigned char weapon)
+                                unsigned short upDown, unsigned char weapon, unsigned char special)
 {
     if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
         return false;
@@ -694,15 +703,16 @@ bool SampClient::SendOnFootSync(const float pos[3], float heading, unsigned char
     bs.Write(pos[2]);
     // Quaternion about the Z axis from the heading angle (degrees). The server
     // reads this as 4 raw floats (open.mp NetworkBitStream::Read raw layout).
+    // Stock quaternions have z = -sin(half) for GTA heading H.
     const float half = heading * 0.5f * 0.017453292519943295f;
     bs.Write(cosf(half));
     bs.Write(0.0f);
     bs.Write(0.0f);
-    bs.Write(sinf(half));
+    bs.Write(-sinf(half));
     bs.Write(health);
     bs.Write(armour);
     bs.Write(weapon);  // weapon / additional key
-    bs.Write((uint8_t)0);  // special action
+    bs.Write(special);  // special action
     bs.Write(velocity[0]);
     bs.Write(velocity[1]);
     bs.Write(velocity[2]);
@@ -769,8 +779,11 @@ void SampClient::HandlePlayerJoin(RPCParameters* params)
     // open.mp sends PlayerJoin for other players and for existing players to
     // the joining client. It is not sent for the client itself: the own id
     // comes from RPC 139 PlayerInit. Do not overwrite playerId_ here.
-    if (playerId < SAMP_MAX_PLAYERS && (int)playerId != playerId_)
+    if (playerId < SAMP_MAX_PLAYERS)
+    {
         remotePlayers_[playerId].isNpc = isNpc != 0;
+        snprintf(remotePlayers_[playerId].name, sizeof(remotePlayers_[playerId].name), "%s", name);
+    }
     joinCount_++;
     Log("RPC_PlayerJoin (137): playerId=%u colour=0x%08X isNpc=%u name='%s'", (unsigned)playerId, colour,
         (unsigned)isNpc, name);
@@ -782,6 +795,7 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
 {
     BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
     bool flag = false;
+    bool showNametags = false;
     uint32_t u32 = 0;
     uint16_t playerId = 0;
     uint8_t u8 = 0;
@@ -804,7 +818,7 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
     bs.ReadCompressed(flag);  // manual engine and lights
     bs.Read(spawnInfoCount);  // spawn info count
     bs.Read(playerId);
-    bs.ReadCompressed(flag);  // show nametags
+    bs.ReadCompressed(showNametags);  // show nametags
     bs.Read(u32);             // player marker mode
     bs.Read(u8);
     worldHour_ = u8;
@@ -826,11 +840,20 @@ void SampClient::HandlePlayerInit(RPCParameters* params)
     // open.mp sends PlayerJoin before PlayerInit, so keep the isNpc flags the
     // join messages set while the rest of the world state is reset.
     bool npcFlags[SAMP_MAX_PLAYERS];
+    char names[SAMP_MAX_PLAYERS][SAMP_MAX_PLAYER_NAME + 1];
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+    {
         npcFlags[i] = remotePlayers_[i].isNpc;
+        snprintf(names[i], sizeof(names[i]), "%s", remotePlayers_[i].name);
+    }
     ResetWorldState();
     for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+    {
         remotePlayers_[i].isNpc = npcFlags[i];
+        snprintf(remotePlayers_[i].name, sizeof(remotePlayers_[i].name), "%s", names[i]);
+    }
+    showNametags_ = showNametags;
+    nametagDrawDistance_ = nametagDrawDistance;
     classCount_ = (int)spawnInfoCount;
     if (classCount_ > 256)
         classCount_ = 256;
@@ -1613,7 +1636,11 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     p.vel[2] = vel[2];
     p.health = remoteHealth;
     p.armour = remoteArmour;
-    p.weapon = weapon;
+    p.weapon = weapon & 0x3F;
+    p.keys = keys;
+    p.leftRight = leftRight;
+    p.upDown = upDown;
+    p.special = special & 0x3F;
     if (p.vehicleId >= 0)
         p.vehicleId = -1;
     p.serial++;

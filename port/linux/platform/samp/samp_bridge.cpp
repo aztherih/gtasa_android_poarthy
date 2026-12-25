@@ -44,7 +44,7 @@ char g_logRing[LOG_RING_MAX][LOG_LINE_MAX];
 int g_logRead = 0;
 int g_logCount = 0;
 
-SampScreenLabel g_screenLabels[SAMP_BRIDGE_MAX_TEXT_LABELS];
+SampScreenLabel g_screenLabels[SAMP_BRIDGE_MAX_SCREEN_LABELS];
 int g_screenLabelCount = 0;
 
 void BridgeLog(const char* format, ...)
@@ -403,7 +403,7 @@ void PortSampGetGameUpdate(SampGameUpdate* out)
 }
 
 int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
-                           int keys, int leftRight, int upDown, int weapon)
+                           int keys, int leftRight, int upDown, int weapon, int special)
 {
     if (pos == NULL || velocity == NULL)
         return 0;
@@ -418,11 +418,27 @@ int PortSampSendOnFootSync(const float pos[3], float heading, int health, int ar
     pthread_mutex_lock(&g_mutex);
     int ok = g_client.SendOnFootSync(pos, heading, (unsigned char)health, (unsigned char)armour, velocity,
                                      (unsigned short)keys, (unsigned short)leftRight, (unsigned short)upDown,
-                                     (unsigned char)(weapon & 0xFF))
+                                     (unsigned char)(weapon & 0xFF), (unsigned char)(special & 0xFF))
                  ? 1
                  : 0;
     pthread_mutex_unlock(&g_mutex);
     return ok;
+}
+
+int PortSampGetShowNametags(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    int show = g_client.ShowNametags() ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return show;
+}
+
+float PortSampGetNametagDrawDistance(void)
+{
+    pthread_mutex_lock(&g_mutex);
+    float dist = g_client.GetNametagDrawDistance();
+    pthread_mutex_unlock(&g_mutex);
+    return dist;
 }
 
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
@@ -486,6 +502,13 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     out->health = p.health;
     out->armour = p.armour;
     out->weapon = p.weapon;
+    out->keys = p.keys;
+    out->leftRight = p.leftRight;
+    out->upDown = p.upDown;
+    out->special = p.special;
+    out->name[0] = 0;
+    if (p.name[0] != 0)
+        snprintf(out->name, sizeof(out->name), "%s", p.name);
     out->vehicleId = p.vehicleId;
     out->animId = p.animId;
     out->animFlags = p.animFlags;
@@ -986,8 +1009,8 @@ void PortSampSetScreenLabels(const SampScreenLabel* labels, int count)
 {
     if (count < 0)
         count = 0;
-    if (count > SAMP_BRIDGE_MAX_TEXT_LABELS)
-        count = SAMP_BRIDGE_MAX_TEXT_LABELS;
+    if (count > SAMP_BRIDGE_MAX_SCREEN_LABELS)
+        count = SAMP_BRIDGE_MAX_SCREEN_LABELS;
     pthread_mutex_lock(&g_mutex);
     g_screenLabelCount = count;
     if (labels != NULL && count > 0)

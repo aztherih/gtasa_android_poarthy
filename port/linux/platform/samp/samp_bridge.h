@@ -8,6 +8,7 @@ extern "C" {
 
 #define SAMP_BRIDGE_MAX_ATTACHED 10
 #define SAMP_BRIDGE_MAX_TEXT_LABELS 128
+#define SAMP_BRIDGE_MAX_SCREEN_LABELS 228
 #define SAMP_BRIDGE_MAX_TEXT_DRAWS 128
 #define SAMP_BRIDGE_MAX_OBJECTS 256
 #define SAMP_BRIDGE_MAX_PICKUPS 128
@@ -121,6 +122,11 @@ typedef struct SampRemotePlayerInfo
     float health;
     float armour;
     int weapon;
+    unsigned short keys;
+    unsigned short leftRight;
+    unsigned short upDown;
+    int special;
+    char name[25];
     int vehicleId;
     int animId;
     int animFlags;
@@ -212,6 +218,8 @@ typedef struct SampScreenLabel
     float screenX;
     float screenY;
     unsigned int colour;
+    float health;
+    float armour;
     char text[512];
     unsigned int serial;
 } SampScreenLabel;
@@ -310,7 +318,9 @@ typedef struct SampScoreInfo
 
 void PortSampGetGameUpdate(SampGameUpdate* out);
 int PortSampSendOnFootSync(const float pos[3], float heading, int health, int armour, const float velocity[3],
-                           int keys, int leftRight, int upDown, int weapon);
+                           int keys, int leftRight, int upDown, int weapon, int special);
+int PortSampGetShowNametags(void);
+float PortSampGetNametagDrawDistance(void);
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                             float vehicleHealth, int health, int armour, int keys, int leftRight, int upDown,
                             int weapon, int siren, int landingGear);

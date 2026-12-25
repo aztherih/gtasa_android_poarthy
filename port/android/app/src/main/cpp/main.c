@@ -328,8 +328,8 @@ JNIEXPORT jobjectArray JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGe
                                                                                              jclass clazz)
 {
     (void)clazz;
-    static SampScreenLabel labels[SAMP_BRIDGE_MAX_TEXT_LABELS];
-    int count = PortSampGetScreenLabels(labels, SAMP_BRIDGE_MAX_TEXT_LABELS);
+    static SampScreenLabel labels[SAMP_BRIDGE_MAX_SCREEN_LABELS];
+    int count = PortSampGetScreenLabels(labels, SAMP_BRIDGE_MAX_SCREEN_LABELS);
     jclass strClass = (*env)->FindClass(env, "java/lang/String");
     jobjectArray array = (*env)->NewObjectArray(env, count, strClass, NULL);
     for (int i = 0; i < count; ++i)
@@ -337,8 +337,8 @@ JNIEXPORT jobjectArray JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGe
         if (!labels[i].active)
             continue;
         char buffer[700];
-        snprintf(buffer, sizeof(buffer), "%.2f\x1f%.2f\x1f%u\x1f%s", labels[i].screenX, labels[i].screenY,
-                 labels[i].colour, labels[i].text);
+        snprintf(buffer, sizeof(buffer), "%.2f\x1f%.2f\x1f%u\x1f%.2f\x1f%.2f\x1f%s", labels[i].screenX, labels[i].screenY,
+                 labels[i].colour, labels[i].health, labels[i].armour, labels[i].text);
         jstring s = (*env)->NewStringUTF(env, buffer);
         (*env)->SetObjectArrayElement(env, array, i, s);
         (*env)->DeleteLocalRef(env, s);

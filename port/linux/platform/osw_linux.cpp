@@ -94,6 +94,8 @@ extern "C" void PortSampProcess(void);
 #include "Peds/PedIntelligence.h"
 #include "Task/TaskBasic.h"
 #include "Task/TaskGoTo.h"
+#include "Task/TaskAttack.h"
+#include "Task/TaskSecondary.h"
 #include "Task/TaskPlayer.h"
 #include "Control/carctrl.h"
 #include "Clothes/clothes.h"
@@ -469,6 +471,7 @@ static float sampPlayerAnimSpeed[SAMP_MAX_PLAYERS];
 static float sampPlayerPrevPedPos[SAMP_MAX_PLAYERS][3];
 static bool sampPlayerHasRender[SAMP_MAX_PLAYERS];
 static int sampPlayerModel[SAMP_MAX_PLAYERS];
+static int sampPlayerWeapon[SAMP_MAX_PLAYERS];
 static int sampPlayerDeathPhase[SAMP_MAX_PLAYERS];  // 0 alive, 1 falling, 2 corpse
 static unsigned long long sampPlayerDeathMs[SAMP_MAX_PLAYERS];
 static unsigned long long sampPlayerLastDebugMs[SAMP_MAX_PLAYERS];
@@ -959,22 +962,89 @@ static void SampTickRemoteVehicles(unsigned long long now)
     }
 }
 
-// A ped's matrix origin is about 1 m above the ground (Population.cpp uses
-// the same offset when it places peds). The server may send a waypoint Z that
-// is lower than the local ground, so always place peds on the local ground.
-static float SampPedGroundZ(float x, float y, float z, float fallbackZ)
+// Remote peds follow the server position and state, like the stock client.
+static void SampStopRemotePedActions(CPed *ped)
 {
-    bool found = false;
-    float groundZ = CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found, NULL);
-    if (!found)
-        return fallbackZ;
-    float pedZ = groundZ + 1.0f;
-    // Walls are part of the building collision, so the downward ray can hit a
-    // wall top near a wall. The server Z is near the terrain; ignore hits that
-    // are much higher and keep the last good terrain height instead.
-    if (pedZ > z + 1.8f)
-        return fallbackZ;
-    return pedZ;
+    if (ped == NULL)
+        return;
+    CPedIntelligence *ai = ped->GetPedIntelligence();
+    if (ai == NULL)
+        return;
+    if (ped->m_nPedFlags.bIsDucking || ai->GetTaskDuck(true))
+    {
+        ped->m_nPedFlags.bIsDucking = false;
+        ai->ClearTaskDuckSecondary();
+    }
+    CTask *sec = ai->GetTaskSecondaryAttack();
+    if (sec != NULL && sec->GetTaskType() == CTaskTypes::TASK_SIMPLE_USE_GUN)
+        ((CTaskSimpleUseGun *)sec)->ControlGun(ped, NULL, GCOMMAND_END_NOW);
+}
+
+static void SampApplyRemotePedActions(CPed *ped, int weapon, int special, int keys, int index)
+{
+    CPedIntelligence *ai = ped->GetPedIntelligence();
+    if (ai == NULL)
+        return;
+    weapon &= 0x3F;
+    if (weapon <= 0 || weapon > 46)
+        weapon = 0;
+    int current = (int)ped->GetWeapon()->GetWeaponType();
+    if (sampPlayerWeapon[index] != weapon || current != weapon)
+    {
+        if (weapon > 0)
+        {
+            ped->GiveWeapon((eWeaponType)weapon, 9999, false);
+            ped->SetCurrentWeapon((eWeaponType)weapon);
+        }
+        else if (current != WEAPONTYPE_UNARMED)
+        {
+            ped->SetCurrentWeapon(WEAPONTYPE_UNARMED);
+        }
+        sampPlayerWeapon[index] = weapon;
+    }
+    bool wantCrouch = (special & 0x3F) == 1;
+    bool ducking = ped->m_nPedFlags.bIsDucking;
+    CTaskSimpleDuck *duckTask = ai->GetTaskDuck(true);
+    if (wantCrouch)
+    {
+        if (!ducking && duckTask == NULL)
+        {
+            ai->SetTaskDuckSecondary(0);
+            duckTask = ai->GetTaskDuck(true);
+        }
+        // A remote ped has no player pad to keep the duck task in control.
+        if (duckTask != NULL)
+            duckTask->ControlDuckMove(CVector2D(0.0f, 0.0f));
+    }
+    else if (ducking || duckTask != NULL)
+    {
+        ped->m_nPedFlags.bIsDucking = false;
+        ai->ClearTaskDuckSecondary();
+    }
+    bool wantAim = weapon > 0 && (keys & 0x80) != 0;
+    CTask *sec = ai->GetTaskSecondaryAttack();
+    bool hasGunTask = sec != NULL && sec->GetTaskType() == CTaskTypes::TASK_SIMPLE_USE_GUN;
+    if (wantAim)
+    {
+        CVector target = ped->GetPosition() + ped->GetForward() * 10.0f;
+        target.z += 0.4f;
+        if (!hasGunTask)
+        {
+            CTaskSimpleUseGun *task = new CTaskSimpleUseGun(NULL, target, GCOMMAND_AIM, 1, false);
+            ai->AddTaskSecondaryAttack(task);
+            task->ControlGun(ped, NULL, GCOMMAND_AIM);
+        }
+        else
+        {
+            CTaskSimpleUseGun *task = (CTaskSimpleUseGun *)sec;
+            task->SetTargetCoords(target);
+            task->ControlGun(ped, NULL, GCOMMAND_AIM);
+        }
+    }
+    else if (hasGunTask)
+    {
+        ((CTaskSimpleUseGun *)sec)->ControlGun(ped, NULL, GCOMMAND_END_NOW);
+    }
 }
 
 static void SampTickRemotePeds(bool actors, unsigned long long now)
@@ -1002,6 +1072,9 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         int isNpc = 0;
         int serverDead = 0;
         float health = 0.0f;
+        int weapon = 0;
+        int special = 0;
+        int keys = 0;
         bool active;
         if (actors)
         {
@@ -1028,6 +1101,9 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             isNpc = p.isNpc;
             serverDead = p.dead;
             health = p.health;
+            weapon = p.weapon;
+            special = p.special;
+            keys = p.keys;
         }
         if (!active)
         {
@@ -1037,6 +1113,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerDeathPhase[i] = 0;
                 sampPlayerLastDebugMs[i] = 0;
                 sampPlayerModel[i] = -1;
+                sampPlayerWeapon[i] = -1;
             }
             if (slot != NULL)
             {
@@ -1078,6 +1155,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             sampPlayerHasRender[i] = false;
             sampPlayerDeathPhase[i] = 0;
             sampPlayerModel[i] = -1;
+            sampPlayerWeapon[i] = -1;
         }
         float *lastPos = actors ? sampActorPos[i] : sampPlayerPos[i];
         float &lastAngle = actors ? sampActorAngle[i] : sampPlayerAngle[i];
@@ -1088,7 +1166,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 continue;
             if (skin == 0)
                 SampEnsureModel0Clothes();
-            float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2], pos[2]);
+            float groundZ = pos[2];
             CCivilianPed *ped = new CCivilianPed(PEDTYPE_CIVMALE, (UInt32)skin);
             ped->SetPosition(CVector(pos[0], pos[1], groundZ));
             ped->SetHeading(headingRad);
@@ -1128,6 +1206,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 sampPlayerDeathPhase[i] = 0;
                 sampPlayerLastDebugMs[i] = 0;
                 sampPlayerModel[i] = skin;
+                sampPlayerWeapon[i] = -1;
             }
             char line[128];
             snprintf(line, sizeof(line), "created remote %s id=%d skin=%d z=%.2f", actors ? "actor" : "player", i,
@@ -1147,8 +1226,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 moved = true;
             if (moved)
             {
-                float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2], slot->GetPosition().z);
-                slot->SetPosition(CVector(pos[0], pos[1], groundZ));
+                slot->SetPosition(CVector(pos[0], pos[1], pos[2]));
                 slot->SetHeading(headingRad);
                 for (int k = 0; k < 3; ++k)
                     lastPos[k] = pos[k];
@@ -1168,6 +1246,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                         slot->m_pMyVehicle->SetDriver(NULL);
                     slot->m_pMyVehicle->RemovePassenger(slot);
                 }
+                SampStopRemotePedActions(slot);
                 veh->SetDriver(slot);
                 slot->m_pMyVehicle = veh;
                 slot->m_nPedFlags.bInVehicle = true;
@@ -1209,6 +1288,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         // state after the fall finishes.
         if (sampPlayerDeathPhase[i] == 0 && serverDead)
         {
+            SampStopRemotePedActions(slot);
             sampPlayerDeathPhase[i] = 1;
             sampPlayerDeathMs[i] = now;
             sampPlayerMotionSpeed[i] = 0.0f;
@@ -1247,6 +1327,8 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 slot->SetUsesCollision(false);
                 sampPlayerDeathPhase[i] = 2;
             }
+            slot->SetPosition(CVector(pos[0], pos[1], pos[2]));
+            slot->SetHeading(headingRad);
             sampPlayerLastSerial[i] = serial;
             sampPlayerTeleportPending[i] = true;
             for (int k = 0; k < 3; ++k)
@@ -1275,6 +1357,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         // make the ped fall and react but never kill it; death comes only from
         // the server. Use the server velocity for speed and direction; packet
         // arrival time jitters on a high latency link.
+        SampApplyRemotePedActions(slot, weapon, special, keys, i);
         slot->m_nHealth = 1000.0f;
         float serverVx = 0.0f, serverVy = 0.0f, serverSpeed = 0.0f;
         // open.mp NPC sync sends velocity in m/ms (walk 1.55, jog 5.64,
@@ -1398,14 +1481,14 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         sampPlayerMoveState[i] = moveState;
 
         CVector pedPos = slot->GetPosition();
-        float groundZ = SampPedGroundZ(pos[0], pos[1], pos[2], sampPlayerGroundZ[i]);
+        float groundZ = pos[2];
         sampPlayerGroundZ[i] = groundZ;
         float errX = pos[0] - pedPos.x;
         float errY = pos[1] - pedPos.y;
         float err = sqrtf(errX * errX + errY * errY);
         bool standing = slot->GetIsStanding();
         bool snapped = false;
-        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 3.0f || (isNpc && standing && err > 2.0f))
+        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 1.0f || (isNpc && standing && err > 2.0f))
         {
             slot->SetPosition(CVector(pos[0], pos[1], groundZ));
             slot->SetHeading(headingRad);
@@ -1795,11 +1878,57 @@ static void SampTickPickups(unsigned long long now)
 static void SampTickScreenLabels(void)
 {
     SampTextLabelInfo labels[SAMP_MAX_TEXT_LABELS];
-    SampScreenLabel out[SAMP_MAX_TEXT_LABELS];
-    int count = PortSampGetTextLabels(labels, SAMP_MAX_TEXT_LABELS);
+    SampScreenLabel out[SAMP_BRIDGE_MAX_SCREEN_LABELS];
     int outCount = 0;
+    if (PortSampGetShowNametags())
+    {
+        float tagDraw = PortSampGetNametagDrawDistance();
+        if (tagDraw <= 0.0f)
+            tagDraw = 70.0f;
+        CVector camPos = TheCamera.GetMatrix().GetTranslate();
+        for (int i = 0; i < SAMP_MAX_PLAYERS && outCount < SAMP_BRIDGE_MAX_SCREEN_LABELS; ++i)
+        {
+            CPed *ped = sampPlayers[i];
+            if (ped == NULL)
+                continue;
+            SampRemotePlayerInfo p;
+            if (!PortSampGetRemotePlayer(i, &p) || p.isNpc || p.dead || p.name[0] == 0)
+                continue;
+            RwV3d head;
+            ped->GetBonePosition(head, BONETAG_HEAD, false);
+            float dx = head.x - camPos.x;
+            float dy = head.y - camPos.y;
+            float dz = head.z - camPos.z;
+            float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (dist > tagDraw)
+                continue;
+            RwV3d in;
+            in.x = head.x;
+            in.y = head.y;
+            in.z = head.z + 0.25f + dist * 0.0475f;
+            RwV3d screen;
+            float sx = 0.0f, sy = 0.0f;
+            if (!CSprite::CalcScreenCoors(in, &screen, &sx, &sy, true, true))
+                continue;
+            if (screen.z < 1.0f || screen.x < -500.0f || screen.y < -500.0f || screen.x > 6000.0f ||
+                screen.y > 6000.0f)
+                continue;
+            SampScreenLabel &o = out[outCount++];
+            memset(&o, 0, sizeof(o));
+            o.active = 1;
+            o.id = p.id;
+            o.screenX = screen.x;
+            o.screenY = screen.y;
+            o.colour = p.colour | 0xFFu;
+            o.health = p.health;
+            o.armour = p.armour;
+            o.serial = p.serial;
+            snprintf(o.text, sizeof(o.text), "%s (%d)", p.name, p.id);
+        }
+    }
+    int count = PortSampGetTextLabels(labels, SAMP_MAX_TEXT_LABELS);
     CVector playerPos = FindPlayerCentreOfWorld(0);
-    for (int i = 0; i < count && outCount < SAMP_MAX_TEXT_LABELS; ++i)
+    for (int i = 0; i < count && outCount < SAMP_BRIDGE_MAX_SCREEN_LABELS; ++i)
     {
         SampTextLabelInfo &l = labels[i];
         if (!l.active || l.text[0] == 0)
@@ -1827,6 +1956,8 @@ static void SampTickScreenLabels(void)
         o.screenX = screen.x;
         o.screenY = screen.y;
         o.colour = l.colour;
+        o.health = -1.0f;
+        o.armour = 0.0f;
         o.serial = l.serial;
         snprintf(o.text, sizeof(o.text), "%s", l.text);
     }
@@ -2132,7 +2263,7 @@ static void PortSampTick(void)
                     const float v[3] = {vel.x, vel.y, vel.z};
                     float heading = localVehicle->GetHeading();
                     float half = heading * 0.5f;
-                    const float rot[4] = {cosf(half), 0.0f, 0.0f, sinf(half)};
+                    const float rot[4] = {cosf(half), 0.0f, 0.0f, -sinf(half)};
                     SampReadLocalSyncInput(1, &leftRight, &upDown, &keys);
                     PortSampSendVehicleSync(serverVehicleId, p, rot, v, localVehicle->m_nHealth, health, armour, keys,
                                             leftRight, upDown, weapon,
@@ -2145,8 +2276,9 @@ static void PortSampTick(void)
                     const float p[3] = {pos.x, pos.y, pos.z};
                     const float v[3] = {vel.x, vel.y, vel.z};
                     SampReadLocalSyncInput(0, &leftRight, &upDown, &keys);
+                    int special = ped->m_nPedFlags.bIsDucking ? 1 : 0;
                     PortSampSendOnFootSync(p, ped->GetHeading() * 57.29577951308232f, health, armour, v, keys,
-                                           leftRight, upDown, weapon);
+                                           leftRight, upDown, weapon, special);
                 }
             }
             if (now - lastDiag >= 2000)
@@ -2225,6 +2357,30 @@ extern "C" float PortSampGetPedAnimSpeed(void *ped)
 #endif
     (void)ped;
     return 0.0f;
+}
+
+// Remote SA-MP players and NPCs are controlled by the server. Local AI event
+// responses must not run on them; damage responses stay on for car hits.
+extern "C" int PortSampIsRemotePed(const void *ped)
+{
+#ifdef GTASA_PORT_SAMP
+    if (ped != NULL)
+    {
+        for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+        {
+            if (sampPlayers[i] == ped)
+                return 1;
+        }
+        for (int i = 0; i < SAMP_MAX_ACTORS; ++i)
+        {
+            if (sampActors[i] == ped)
+                return 1;
+        }
+    }
+#else
+    (void)ped;
+#endif
+    return 0;
 }
 
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----

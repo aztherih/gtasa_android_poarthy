@@ -524,6 +524,7 @@ public:
     bool ControlGun(CPed *pPed, CEntity *pTargetEntity, int8 nCommand);
     bool PlayerPassiveControlGun();
     bool ControlGunMove(CVector2D *pMoveVec);
+    void SetTargetCoords(const CVector &vec) { m_vecCoords = vec; }
     void SetBurstLength(int16 nBurstLength) { m_nBurstLength = nBurstLength; }
     virtual bool SetPedPosition(CPed *pPed);
     // libGTASA's DWARF declares this (TaskAttack.h:332); no libGTASA unit defines it

@@ -80,11 +80,16 @@ struct SampRemotePlayer
     float health;
     float armour;
     int weapon;
+    unsigned short keys;
+    unsigned short leftRight;
+    unsigned short upDown;
+    unsigned char special;
     int animId;
     int animFlags;
     int vehicleId;
     bool isNpc;
     bool dead;  // server sent RPC 166; cleared on a new stream-in
+    char name[SAMP_MAX_PLAYER_NAME + 1];
     SampAttachedObject attached[SAMP_MAX_ATTACHED];
 };
 
@@ -273,7 +278,7 @@ public:
     // Client-to-server on-foot sync (packet 207) in SA-MP 0.3.7 layout.
     bool SendOnFootSync(const float pos[3], float heading, unsigned char health, unsigned char armour,
                         const float velocity[3], unsigned short keys, unsigned short leftRight, unsigned short upDown,
-                        unsigned char weapon = 0);
+                        unsigned char weapon = 0, unsigned char special = 0);
     // Client-to-server driver sync (packet 200) in SA-MP 0.3.7 layout.
     bool SendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                          float vehicleHealth, unsigned char health, unsigned char armour, unsigned short keys,
@@ -292,6 +297,8 @@ public:
     int GetWorldTime() const { return worldHour_; }
     int GetWorldMinute() const { return worldMinute_; }
     int GetWeather() const { return weather_; }
+    bool ShowNametags() const { return showNametags_; }
+    float GetNametagDrawDistance() const { return nametagDrawDistance_; }
     unsigned int GetJoinCount() const { return joinCount_; }
     unsigned int GetInitCount() const { return initCount_; }
     unsigned int GetChatCount() const { return chatCount_; }
@@ -580,6 +587,8 @@ private:
     char nickname_[SAMP_MAX_PLAYER_NAME + 1];
     char lastError_[128];
     char serverName_[65];
+    bool showNametags_;
+    float nametagDrawDistance_;
     int playerId_;
     int worldHour_;
     int worldMinute_;

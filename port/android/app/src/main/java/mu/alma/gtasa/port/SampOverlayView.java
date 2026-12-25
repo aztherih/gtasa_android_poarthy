@@ -14,6 +14,7 @@ public class SampOverlayView extends View {
     private volatile String[] labels = new String[0];
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rectPaint = new Paint();
     private final float density;
 
     public SampOverlayView(Context context) {
@@ -98,17 +99,23 @@ public class SampOverlayView extends View {
         textPaint.setTextSize(labelSize);
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);
         shadowPaint.setTextSize(labelSize);
+        float outline = Math.max(1.5f, 1.4f * density);
+        float barW = labelSize * 2.4f;
+        float barH = labelSize * 0.32f;
+        float barGap = labelSize * 0.45f;
         for (String raw : labels) {
             if (raw == null || raw.isEmpty())
                 continue;
-            String[] p = raw.split(SEP, 4);
-            if (p.length < 4)
+            String[] p = raw.split(SEP, 6);
+            if (p.length < 6)
                 continue;
             try {
                 float x = Float.parseFloat(p[0]);
                 float y = Float.parseFloat(p[1]);
                 long colour = Long.parseLong(p[2]);
-                String text = p[3];
+                float health = Float.parseFloat(p[3]);
+                float armour = Float.parseFloat(p[4]);
+                String text = p[5];
                 if (text.isEmpty())
                     continue;
                 int argb = rgbaToArgb(colour);
@@ -119,8 +126,31 @@ public class SampOverlayView extends View {
                 float base = y + labelSize * 0.35f;
                 canvas.drawText(text, x - half + shadowDx, base + shadowDy, shadowPaint);
                 canvas.drawText(text, x - half, base, textPaint);
+                if (health < 0f)
+                    continue;
+                float top = base + labelSize * 0.35f;
+                if (armour > 0f) {
+                    drawBar(canvas, x, top, barW, barH, outline, armour, 0xFF282828, 0xFFC8C8C8);
+                    top += barGap;
+                }
+                drawBar(canvas, x, top, barW, barH, outline, health, 0xFF4B0B14, 0xFFB92228);
             } catch (NumberFormatException ignored) {
             }
+        }
+    }
+
+    private void drawBar(Canvas canvas, float cx, float top, float width, float height, float outline,
+                         float value, int bgColor, int fillColor) {
+        float left = cx - width * 0.5f;
+        rectPaint.setColor(Color.BLACK);
+        canvas.drawRect(left - outline, top - outline, left + width + outline, top + height + outline, rectPaint);
+        rectPaint.setColor(bgColor);
+        canvas.drawRect(left, top, left + width, top + height, rectPaint);
+        if (value > 100f)
+            value = 100f;
+        if (value > 0f) {
+            rectPaint.setColor(fillColor);
+            canvas.drawRect(left, top, left + width * (value / 100f), top + height, rectPaint);
         }
     }
 }

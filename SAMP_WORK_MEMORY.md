@@ -333,3 +333,32 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [ ] Device check: see the stock player on our client, see our
   walk/run/jump animation on the stock client, and hit an NPC with a car to
   see it fall, get run over and get up (or die only on the server kill).
+
+## Fix 2026-12-25: sync, crouch/aim/weapon, dead body height, nametags
+- User report from two videos (run `51795536497`): remote peds step back
+  near our player/NPC, our player walks wrong on the stock client, dead
+  bodies float or sit on walls, the stock player's gun/crouch/aim is not
+  shown, and player nametags/health bars are missing.
+- Root causes and fixes:
+  - Outgoing on-foot (207) and in-car (200) sync wrote `+sin(H/2)` for the
+    quaternion. Stock writes `-sin(H/2)`, so stock clients saw our ped facing
+    the reflected heading and sliding sideways. Now both send `-sin`.
+  - Restored `PortSampIsRemotePed` and guard `ComputeEventResponseTask` for
+    every event except `EVENT_DAMAGE`. Remote peds no longer run AI
+    collision/avoidance responses (no stepping back); car-hit fall stays.
+  - Remote ped z now uses the server sync z directly (creation, snap, move
+    target, dead body). Removed the local ground raycast (`SampPedGroundZ`)
+    that put corpses on wall tops. z snap threshold is 1.0 m, like stock.
+  - Foot sync now stores and exposes `keys`, special action, and name.
+    Outgoing foot sync sends special action 1 when our ped is ducking.
+    Remote peds get their synced weapon (`GiveWeapon` + `SetCurrentWeapon`),
+    crouch while the special action is DUCK (`SetTaskDuckSecondary` and
+    keep the duck task controlled), and aim while key HANDBRAKE is set
+    (`CTaskSimpleUseGun` again at the ped's forward point). Removed the
+    gun aim task when not aiming; stopped actions on death/vehicle entry.
+  - Player names are kept from RPC 137 across RPC 139 reset. Nametags draw
+    through the existing screen label overlay: `Name (ID)` in player colour
+    with stock red health bar and grey armour bar, for real (non-NPC) alive
+    streamed players, within the server nametag draw distance. Show-nametags
+    and draw distance now come from RPC 139.
+- [ ] Build, APK and device check pending.
