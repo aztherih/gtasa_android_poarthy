@@ -265,4 +265,6 @@ Remote NPC death and fall must come only from the server, like the stock client.
   early probe attempts can fail before the tunnel is ready.
 - [ ] Device check: join `lotion-ep.tun.ply.gg:58915` (or
   `147.185.221.220:58915`) from the Android client. Run `51751040969`
-  (`samp_test`, 20 min) started 2026-12-25T07:55:37Z.
+  (`samp_test`, 20 min) ended without a reported device result. New run
+  `51771876559` (`samp_test`, 30 min) started 2026-12-25T10:40:31Z, live
+  until 11:10:31Z, same address and port.
