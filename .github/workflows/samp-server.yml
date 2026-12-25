@@ -173,7 +173,7 @@ jobs:
           fi
           ./build/samp/samp_test_client 127.0.0.1 7777 LocalProbe
           ok=0
-          for attempt in 1 2 3 4 5 6; do
+          for attempt in $(seq 1 24); do
             if ./build/samp/samp_test_client "$V4" "$PORT" PlayitProbe; then
               ok=1
               break
