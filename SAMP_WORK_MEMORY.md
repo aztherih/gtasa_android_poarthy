@@ -268,3 +268,22 @@ Remote NPC death and fall must come only from the server, like the stock client.
   (`samp_test`, 20 min) ended without a reported device result. New run
   `51771876559` (`samp_test`, 30 min) started 2026-12-25T10:40:31Z, live
   until 11:10:31Z, same address and port.
+
+## Fix 2026-12-25: remote vehicle position drifts off the server path
+- Device check 2026-12-25 14:25 local (screenshot
+  `Screenshot_2026-12-25-14-25-31-163_com.alyn.resamp.jpg`, run `51771876559`)
+  joined through playit.gg. The Infernus NPC car was not where the stock
+  client shows it.
+- Client log `veh_trace.prev.log` shows the cause: the pure-pursuit
+  physics driver lost the server car. Infernus target `(-1280.0, 2508.0)`,
+  local car stuck at `(-1288.9, 2520.3)`, error about 14.5 m, gas 1.0,
+  speed 0.125 m/s. The static Elegy also rolled about 8.5 m downhill
+  (`tgt (-1283.0, 2521.0)`, local `(-1291.2, 2523.4)`) because its gas,
+  brake and handbrake were all off. Snap only ran above 25 m error, so the
+  car stayed on the wrong spot.
+- Fix in `port/linux/platform/osw_linux.cpp`: remote vehicles now follow
+  the server position and heading directly, like the stock SA-MP client.
+  Extrapolate from the last sync, interpolate position in about 66 ms,
+  turn heading smoothly, zero move and turn speed, gas, brake and steer,
+  snap when the error is over 6 m, 4 m in Z, or the car is flipped.
+- Not compiled or device tested yet.
