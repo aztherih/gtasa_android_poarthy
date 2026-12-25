@@ -177,6 +177,8 @@ jobs:
             exit 0
           fi
           ./build/samp/samp_test_client 127.0.0.1 7777 LocalProbe
+          sudo tcpdump -i any -n -U -w "$GITHUB_WORKSPACE/playitdebug.pcap" 'udp and not port 53' > /dev/null 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/tcpdump.pid"
           ok=0
           for attempt in $(seq 1 12); do
             if ./build/samp/samp_test_client "$V4" "$PORT" PlayitProbe; then
@@ -186,6 +188,7 @@ jobs:
             echo "playit.gg probe attempt $attempt failed; retrying in 5 s"
             sleep 5
           done
+          sudo kill "$(cat "$GITHUB_WORKSPACE/tcpdump.pid")" 2>/dev/null || true
           if [ "$ok" -ne 1 ]; then
             echo "::warning::The server answered on localhost but the public playit.gg probe did not finish. The address is still published; check it from another network."
             echo "---- playit.out ----"
@@ -260,4 +263,5 @@ jobs:
             deps/omp/Server/log.txt
             playit.out
             playit.log
+            playitdebug.pcap
           if-no-files-found: warn
