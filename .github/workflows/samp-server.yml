@@ -71,7 +71,7 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/playit/playitd" \
             "https://github.com/playit-cloud/playit-agent/releases/download/${PLAYIT_VERSION}/playit-linux-amd64"
           chmod +x "$RUNNER_TEMP/playit/playitd"
-          "$RUNNER_TEMP/playit/playitd" --secret "$PLAYIT_SECRET_KEY" \
+          "$RUNNER_TEMP/playit/playitd" --secret "$PLAYIT_SECRET_KEY" --platform-docker \
             --log-path "$GITHUB_WORKSPACE/playit.log" > "$GITHUB_WORKSPACE/playit.out" 2>&1 &
           echo $! > "$GITHUB_WORKSPACE/playit.pid"
           sleep 3
@@ -128,10 +128,12 @@ jobs:
           )
           address = ""
           tunnels = []
-          for attempt in range(12):
+          for attempt in range(120):
               with urllib.request.urlopen(req, timeout=20) as resp:
                   data = json.load(resp).get("data", {})
               tunnels = data.get("tunnels", [])
+              if attempt and attempt % 12 == 0:
+                  print("Waiting for an enabled UDP tunnel for local port 7777 on the playit.gg agent...", file=sys.stderr)
               for tunnel in tunnels:
                   fields = {f.get("name"): f.get("value") for f in tunnel.get("agent_config", {}).get("fields", [])}
                   if (str(tunnel.get("port_type", "")).lower() in ("udp", "both")
