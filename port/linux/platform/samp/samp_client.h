@@ -97,6 +97,7 @@ struct SampRemotePlayer
     int animId;
     int animFlags;
     int vehicleId;
+    int seat;  // -1 on foot, 0 driver, 1.. passenger seat
     bool isNpc;
     bool dead;  // server sent RPC 166; cleared on a new stream-in
     bool aimValid;
@@ -298,6 +299,13 @@ public:
                          float vehicleHealth, unsigned char health, unsigned char armour, unsigned short keys,
                          unsigned short leftRight, unsigned short upDown, unsigned char weapon = 0,
                          unsigned char siren = 0, unsigned char landingGear = 0);
+    // Client-to-server passenger sync (packet 211). seat is the 1-based seat id.
+    bool SendPassengerSync(int vehicleId, int seat, const float pos[3], unsigned char health, unsigned char armour,
+                           unsigned short keys, unsigned short leftRight, unsigned short upDown, unsigned char weapon,
+                           bool driveBy);
+    // Enter/exit vehicle notifications (RPC 26 and RPC 154).
+    bool SendEnterVehicleNotify(int vehicleId, bool passenger);
+    bool SendExitVehicleNotify(int vehicleId);
     // Pickup pickup notification (RPC 131).
     bool SendPickupPickedUp(int pickupId);
     // Player death notification (RPC 53). The server still owns respawn.
@@ -596,6 +604,7 @@ private:
 
     void HandleConnectionAccepted(const unsigned char* data, int length);
     void HandleFootSyncPacket(RakNet::BitStream& bs);
+    void HandlePassengerSyncPacket(RakNet::BitStream& bs);
     void HandleVehicleSyncPacket(RakNet::BitStream& bs);
     void HandleAimSyncPacket(RakNet::BitStream& bs);
     void HandleBulletSyncPacket(RakNet::BitStream& bs);

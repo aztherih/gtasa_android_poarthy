@@ -249,6 +249,7 @@ void SampClient::ResetWorldState()
         remotePlayers_[i].animId = 0;
         remotePlayers_[i].animFlags = 0;
         remotePlayers_[i].vehicleId = -1;
+        remotePlayers_[i].seat = -1;
         remotePlayers_[i].isNpc = false;
         remotePlayers_[i].dead = false;
         remotePlayers_[i].aimValid = false;
@@ -542,6 +543,13 @@ void SampClient::Process()
             BitStream bs(packet->data, packet->length, false);
             bs.IgnoreBits(8);
             HandleVehicleSyncPacket(bs);
+            break;
+        }
+        case SAMP_PACKET_PassengerSync:
+        {
+            BitStream bs(packet->data, packet->length, false);
+            bs.IgnoreBits(8);
+            HandlePassengerSyncPacket(bs);
             break;
         }
         case SAMP_PACKET_AimSync:
@@ -1733,6 +1741,7 @@ void SampClient::HandleFootSyncPacket(BitStream& bs)
     p.special = special & 0x3F;
     if (p.vehicleId >= 0)
         p.vehicleId = -1;
+    p.seat = -1;
     p.serial++;
     const float heading =
         -(float)(atan2(qx * qy + qz * qw, 0.5f - qx * qx - qz * qz) * 57.29577951308232);

@@ -184,6 +184,61 @@ bool SampClient::SendVehicleSync(int vehicleId, const float pos[3], const float 
     return sent;
 }
 
+bool SampClient::SendPassengerSync(int vehicleId, int seat, const float pos[3], unsigned char health, unsigned char armour,
+                                   unsigned short keys, unsigned short leftRight, unsigned short upDown,
+                                   unsigned char weapon, bool driveBy)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_ || pos == NULL)
+        return false;
+    if (seat < 1)
+        seat = 1;
+    if (seat > 3)
+        seat = 3;
+    unsigned short seatFlags = (unsigned short)(seat & 0x3F);
+    if (driveBy)
+        seatFlags |= 0x40;
+    seatFlags |= (unsigned short)(((unsigned)weapon & 0x3F) << 8);
+    BitStream bs;
+    bs.Write((uint8_t)SAMP_PACKET_PassengerSync);
+    bs.Write((uint16_t)vehicleId);
+    bs.Write(seatFlags);
+    bs.Write(health);
+    bs.Write(armour);
+    bs.Write(leftRight);
+    bs.Write(upDown);
+    bs.Write(keys);
+    bs.Write(pos[0]);
+    bs.Write(pos[1]);
+    bs.Write(pos[2]);
+    return rak_->Send(&bs, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
+}
+
+bool SampClient::SendEnterVehicleNotify(int vehicleId, bool passenger)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
+        return false;
+    BitStream bs;
+    bs.Write((uint16_t)vehicleId);
+    bs.Write((uint8_t)(passenger ? 1 : 0));
+    bool sent = rak_->RPC((RPCID)SAMP_RPC_EnterVehicle, &bs, HIGH_PRIORITY, RELIABLE, 0, false, UNASSIGNED_NETWORK_ID,
+                          NULL);
+    Log("sent RPC_EnterVehicle (26): vehicle=%d passenger=%d -> %s", vehicleId, passenger ? 1 : 0,
+        sent ? "queued" : "FAILED");
+    return sent;
+}
+
+bool SampClient::SendExitVehicleNotify(int vehicleId)
+{
+    if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED || !spawned_)
+        return false;
+    BitStream bs;
+    bs.Write((uint16_t)vehicleId);
+    bool sent = rak_->RPC((RPCID)SAMP_RPC_ExitVehicle, &bs, HIGH_PRIORITY, RELIABLE, 0, false, UNASSIGNED_NETWORK_ID,
+                          NULL);
+    Log("sent RPC_ExitVehicle (154): vehicle=%d -> %s", vehicleId, sent ? "queued" : "FAILED");
+    return sent;
+}
+
 // ---- RPC dispatch ---------------------------------------------------------
 
 #define FORWARD_RPC(name, handler)                                                 \
@@ -921,6 +976,7 @@ void SampClient::HandleEnterVehicle(RPCParameters* params)
     if (player < SAMP_MAX_PLAYERS)
     {
         remotePlayers_[player].vehicleId = vehicle;
+        remotePlayers_[player].seat = passenger ? 1 : 0;
         remotePlayers_[player].serial++;
         remotePlayerEpoch_++;
     }
@@ -943,6 +999,7 @@ void SampClient::HandleExitVehicle(RPCParameters* params)
     if (player < SAMP_MAX_PLAYERS)
     {
         remotePlayers_[player].vehicleId = -1;
+        remotePlayers_[player].seat = -1;
         remotePlayers_[player].serial++;
         remotePlayerEpoch_++;
     }
@@ -1054,6 +1111,8 @@ void SampClient::HandleBulletSyncPacket(BitStream& bs)
         return;
     if (!remotePlayers_[id].active)
         return;
+    if ((weapon & 0x3F) > 0 && (weapon & 0x3F) <= 46)
+        remotePlayers_[id].weapon = weapon & 0x3F;
     SampBulletSync ev;
     ev.shooterId = id;
     ev.hitType = hitType;
@@ -1076,6 +1135,50 @@ void SampClient::HandleBulletSyncPacket(BitStream& bs)
 }
 
 // ---- server packets -------------------------------------------------------
+
+void SampClient::HandlePassengerSyncPacket(BitStream& bs)
+{
+    uint16_t id = 0;
+    if (!bs.Read(id) || id >= SAMP_MAX_PLAYERS || id == (uint16_t)playerId_)
+        return;
+    if (!remotePlayers_[id].active)
+        return;
+    uint16_t vehicle = 0, flags = 0, leftRight = 0, upDown = 0, keys = 0;
+    uint8_t healthByte = 0, armourByte = 0;
+    float pos[3];
+    if (!bs.Read(vehicle) || !bs.Read(flags) || !bs.Read(healthByte) || !bs.Read(armourByte) ||
+        !bs.Read(leftRight) || !bs.Read(upDown) || !bs.Read(keys) || !bs.Read(pos[0]) || !bs.Read(pos[1]) ||
+        !bs.Read(pos[2]))
+        return;
+    if (vehicle >= SAMP_MAX_VEHICLES)
+        return;
+    SampRemotePlayer& p = remotePlayers_[id];
+    int seat = (int)(flags & 0x3F);
+    int weapon = (int)((flags >> 8) & 0x3F);
+    p.vehicleId = (int)vehicle;
+    p.seat = seat > 0 ? seat : 1;
+    if (weapon > 0 && weapon <= 46)
+        p.weapon = weapon;
+    p.health = healthByte > 100 ? 100.0f : (float)healthByte;
+    p.armour = armourByte > 100 ? 100.0f : (float)armourByte;
+    p.leftRight = leftRight;
+    p.upDown = upDown;
+    p.keys = keys;
+    p.pos[0] = pos[0];
+    p.pos[1] = pos[1];
+    p.pos[2] = pos[2];
+    p.serial++;
+    remotePlayerEpoch_++;
+    static unsigned int lastLogTick = 0;
+    unsigned int now = GetTickMs();
+    if (now - lastLogTick >= 1000)
+    {
+        lastLogTick = now;
+        Log("pkt211 ok: player=%u veh=%u seat=%d flags=0x%04X health=%.0f armour=%.0f keys=%u pos=(%.2f,%.2f,%.2f)",
+            (unsigned)id, (unsigned)vehicle, p.seat, (unsigned)flags, p.health, p.armour, (unsigned)keys, pos[0], pos[1],
+            pos[2]);
+    }
+}
 
 void SampClient::HandleVehicleSyncPacket(BitStream& bs)
 {
@@ -1213,6 +1316,7 @@ void SampClient::HandleVehicleSyncPacket(BitStream& bs)
         p.colour = 0xFFFFFFFFu;
     }
     p.vehicleId = (int)vehicle;
+    p.seat = 0;
     p.pos[0] = pos[0];
     p.pos[1] = pos[1];
     p.pos[2] = pos[2];

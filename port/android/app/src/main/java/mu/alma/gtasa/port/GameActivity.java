@@ -136,7 +136,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 sampOverlay.setData(nativeSampGetScreenLabels(), nativeSampGetTextDraws());
             pollSampGameText();
             pollSampDialog();
-            sampHandler.postDelayed(this, 50);
+            sampHandler.postDelayed(this, 16);
         }
     };
     private final Runnable sampPoll = new Runnable() {

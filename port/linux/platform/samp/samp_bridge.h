@@ -128,6 +128,7 @@ typedef struct SampRemotePlayerInfo
     int special;
     char name[25];
     int vehicleId;
+    int seat;
     int animId;
     int animFlags;
     int isNpc;
@@ -343,6 +344,10 @@ int PortSampPopBulletSync(SampBulletSyncInfo* out);
 int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotation[4], const float velocity[3],
                             float vehicleHealth, int health, int armour, int keys, int leftRight, int upDown,
                             int weapon, int siren, int landingGear);
+int PortSampSendPassengerSync(int vehicleId, int seat, const float pos[3], int health, int armour, int keys,
+                              int leftRight, int upDown, int weapon, int driveBy);
+int PortSampSendEnterVehicleNotify(int vehicleId, int passenger);
+int PortSampSendExitVehicleNotify(int vehicleId);
 int PortSampGetRemotePlayerCount(void);
 int PortSampGetRemoteVehicleCount(void);
 int PortSampGetRemoteActorCount(void);

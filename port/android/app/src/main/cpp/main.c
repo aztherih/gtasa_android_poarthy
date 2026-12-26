@@ -313,10 +313,12 @@ JNIEXPORT jobjectArray JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSampGe
     jobjectArray array = (*env)->NewObjectArray(env, count, strClass, NULL);
     for (int i = 0; i < count; ++i)
     {
-        char buffer[800];
-        snprintf(buffer, sizeof(buffer), "%u\x1f%d\x1f%.5f\x1f%.5f\x1f%.5f\x1f%.5f\x1f%u\x1f%d\x1f%s", draws[i].serial,
-                 draws[i].id, draws[i].posX, draws[i].posY, draws[i].letterSizeX, draws[i].letterSizeY,
-                 draws[i].letterColour, draws[i].style, draws[i].text);
+        char buffer[1024];
+        snprintf(buffer, sizeof(buffer), "%u\x1f%d\x1f%.5f\x1f%.5f\x1f%.5f\x1f%.5f\x1f%u\x1f%d\x1f%d\x1f%u\x1f%u\x1f%d\x1f%d\x1f%.5f\x1f%.5f\x1f%s",
+                 draws[i].serial, draws[i].id, draws[i].posX, draws[i].posY, draws[i].letterSizeX,
+                 draws[i].letterSizeY, draws[i].letterColour, draws[i].style, draws[i].flags, draws[i].boxColour,
+                 draws[i].backgroundColour, draws[i].shadow, draws[i].outline, draws[i].textSizeX,
+                 draws[i].textSizeY, draws[i].text);
         jstring s = (*env)->NewStringUTF(env, buffer);
         (*env)->SetObjectArrayElement(env, array, i, s);
         (*env)->DeleteLocalRef(env, s);

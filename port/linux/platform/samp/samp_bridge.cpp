@@ -528,6 +528,46 @@ int PortSampSendVehicleSync(int vehicleId, const float pos[3], const float rotat
     return ok;
 }
 
+int PortSampSendPassengerSync(int vehicleId, int seat, const float pos[3], int health, int armour, int keys,
+                              int leftRight, int upDown, int weapon, int driveBy)
+{
+    if (pos == NULL)
+        return 0;
+    if (health < 0)
+        health = 0;
+    if (health > 255)
+        health = 255;
+    if (armour < 0)
+        armour = 0;
+    if (armour > 255)
+        armour = 255;
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client
+                 .SendPassengerSync(vehicleId, seat, pos, (unsigned char)health, (unsigned char)armour,
+                                    (unsigned short)keys, (unsigned short)leftRight, (unsigned short)upDown,
+                                    (unsigned char)(weapon & 0xFF), driveBy != 0)
+                 ? 1
+                 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendEnterVehicleNotify(int vehicleId, int passenger)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendEnterVehicleNotify(vehicleId, passenger != 0) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
+int PortSampSendExitVehicleNotify(int vehicleId)
+{
+    pthread_mutex_lock(&g_mutex);
+    int ok = g_client.SendExitVehicleNotify(vehicleId) ? 1 : 0;
+    pthread_mutex_unlock(&g_mutex);
+    return ok;
+}
+
 int PortSampGetRemotePlayerCount(void)
 {
     return SAMP_MAX_PLAYERS;
@@ -572,6 +612,7 @@ int PortSampGetRemotePlayer(int index, SampRemotePlayerInfo* out)
     if (p.name[0] != 0)
         snprintf(out->name, sizeof(out->name), "%s", p.name);
     out->vehicleId = p.vehicleId;
+    out->seat = p.seat;
     out->animId = p.animId;
     out->animFlags = p.animFlags;
     out->isNpc = p.isNpc ? 1 : 0;

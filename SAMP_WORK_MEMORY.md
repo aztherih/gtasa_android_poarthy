@@ -404,3 +404,33 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [ ] Device check: nametag/health bar over stock player, close remote
   position, stock shots/punches hurt us, our shots/punches hurt stock, NPC
   car-hit knockdown recovers without walking while lying.
+
+## Round 2026-12-26 (video: giant textdraw, health bar, remote shoot/jump, passengers)
+- Video: giant cream letters are textdraw id 0 "GTASA SA-MP TEST" from
+  `samp_test.pwn` (letterSize 0.35, 1.05). `SampOverlayView` sized glyphs as
+  `letterY * min(w,h) * 0.75`; now uses stock mobile scale: glyph height
+  20 * (H/448) * letterY, glyph width 32 * (W/640) * letterX on the 640x448
+  grid, with flags (box), box/background colours, shadow and outline now
+  passed from `nativeSampGetTextDraws` (16 fields).
+- Screen labels now sent as 0..1 view fractions (divide by RsGlobal width and
+  height); overlay scales to its own size. Overlay tick 50 -> 16 ms, native
+  label refresh 60 -> 16 ms to stop nametag/health-bar lag.
+- Remote shooting: bullet sync marks shooter `shootUntil = now + 1200`,
+  stores hit target; `SampApplyRemotePedActions` aims when keys has aim/fire
+  or a shot is recent, calls `ControlGun(GCOMMAND_FIRE)` once so the gun task
+  plays the fire anim, muzzle flash and gunshot. Removed manual CEventGunShot.
+  `PortSampGameOnDamageResponse` cancels damage from remote ped fire tasks
+  except around the manual bullet hit (flag `sampInManualBulletDamage`).
+- Remote jump: key 0x20 edge adds `CTaskSimpleJump(false)` with player launch
+  force; jump task default is not replaced by StandStill/GoTo; z snap is 1 m
+  when standing, 3 m when airborne.
+- Passenger sync: outgoing packet 211 when local player is a passenger
+  (`veh->pDriver != ped`, seat = pPassengers index + 1, 2 health bytes,
+  flags = seat | driveBy<<6 | weapon<<8); incoming 211 handler
+  (`HandlePassengerSyncPacket`, reads 2 health bytes as open.mp writes) sets
+  seat/vehicle/flags; remote ped vehicle branch adds the ped at seat via
+  `AddPassenger(slot, seat-1)`, PED_PASSENGER, AddInCarAnim(false),
+  SetPedPositionInCar. Enter/exit RPC 26/154 notifications sent on local
+  vehicle/seat changes. RPC 26/154 handlers set remote seat.
+- Local `samp_test_client` build passed. Pending: Android CI, APK copy, test
+  server, device check.

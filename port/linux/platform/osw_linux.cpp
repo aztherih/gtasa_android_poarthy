@@ -482,6 +482,13 @@ static unsigned long long sampPlayerDeathMs[SAMP_MAX_PLAYERS];
 static unsigned short sampPlayerPrevKeys[SAMP_MAX_PLAYERS];
 static unsigned long long sampPlayerLastMeleeMs[SAMP_MAX_PLAYERS];
 static unsigned long long sampPlayerLastDebugMs[SAMP_MAX_PLAYERS];
+static unsigned long long sampPlayerShootUntilMs[SAMP_MAX_PLAYERS];
+static unsigned long long sampPlayerLastJumpMs[SAMP_MAX_PLAYERS];
+static bool sampPlayerShootPending[SAMP_MAX_PLAYERS];
+static float sampPlayerShotTarget[SAMP_MAX_PLAYERS][3];
+static bool sampInManualBulletDamage = false;
+static int sampLocalVehicleNotifyId = -1;
+static int sampLocalVehicleNotifySeat = -1;
 static unsigned int sampVehicleLastSerial[SAMP_MAX_VEHICLES];
 static unsigned int sampVehicleSyncSerial[SAMP_MAX_VEHICLES];
 static float sampVehicleTargetPos[SAMP_MAX_VEHICLES][3];
@@ -1012,7 +1019,7 @@ static void SampStopRemotePedActions(CPed *ped)
 }
 
 static void SampApplyRemotePedActions(CPed *ped, int weapon, int special, int keys, int index,
-                                       const float aimPos[3], bool aimValid)
+                                       const float aimPos[3], bool aimValid, unsigned long long now)
 {
     CPedIntelligence *ai = ped->GetPedIntelligence();
     if (ai == NULL)
@@ -1053,13 +1060,19 @@ static void SampApplyRemotePedActions(CPed *ped, int weapon, int special, int ke
         ped->m_nPedFlags.bIsDucking = false;
         ai->ClearTaskDuckSecondary();
     }
-    bool wantAim = weapon > 0 && (keys & 0x80) != 0;
+    bool fireRecent = now < sampPlayerShootUntilMs[index];
+    bool wantAim = weapon > 0 && ((keys & 0x80) != 0 || (keys & 4) != 0 || fireRecent);
     CTask *sec = ai->GetTaskSecondaryAttack();
     bool hasGunTask = sec != NULL && sec->GetTaskType() == CTaskTypes::TASK_SIMPLE_USE_GUN;
     if (wantAim)
     {
         CVector target;
         bool useAim = aimValid && aimPos != NULL;
+        if (fireRecent)
+        {
+            aimPos = sampPlayerShotTarget[index];
+            useAim = true;
+        }
         if (useAim)
         {
             float ax = aimPos[0] - ped->GetPosition().x;
@@ -1074,17 +1087,25 @@ static void SampApplyRemotePedActions(CPed *ped, int weapon, int special, int ke
             target = ped->GetPosition() + ped->GetForward() * 10.0f;
             target.z += 0.4f;
         }
+        CTaskSimpleUseGun *gunTask = NULL;
         if (!hasGunTask)
         {
-            CTaskSimpleUseGun *task = new CTaskSimpleUseGun(NULL, target, GCOMMAND_AIM, 1, false);
-            ai->AddTaskSecondaryAttack(task);
-            task->ControlGun(ped, NULL, GCOMMAND_AIM);
+            gunTask = new CTaskSimpleUseGun(NULL, target, GCOMMAND_AIM, 1, false);
+            ai->AddTaskSecondaryAttack(gunTask);
+            gunTask->ControlGun(ped, NULL, GCOMMAND_AIM);
         }
         else
         {
-            CTaskSimpleUseGun *task = (CTaskSimpleUseGun *)sec;
-            task->SetTargetCoords(target);
-            task->ControlGun(ped, NULL, GCOMMAND_AIM);
+            gunTask = (CTaskSimpleUseGun *)sec;
+            gunTask->SetTargetCoords(target);
+            gunTask->ControlGun(ped, NULL, GCOMMAND_AIM);
+        }
+        if (sampPlayerShootPending[index] && gunTask != NULL && now < sampPlayerShootUntilMs[index])
+        {
+            // Let the gun task fire once: it plays the fire anim, muzzle flash
+            // and gunshot sound. Manual damage stays in SampApplyBulletSyncs.
+            gunTask->ControlGun(ped, NULL, GCOMMAND_FIRE);
+            sampPlayerShootPending[index] = false;
         }
     }
     else if (hasGunTask)
@@ -1115,6 +1136,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         int skin = 0;
         unsigned int serial = 0;
         int vehicleId = -1;
+        int seat = -1;
         int isNpc = 0;
         int serverDead = 0;
         float health = 0.0f;
@@ -1146,6 +1168,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             skin = p.skin;
             serial = p.serial;
             vehicleId = p.vehicleId;
+            seat = p.seat;
             isNpc = p.isNpc;
             serverDead = p.dead;
             health = p.health;
@@ -1289,28 +1312,47 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         if (!actors && vehicleId >= 0 && vehicleId < SAMP_MAX_VEHICLES && sampVehicles[vehicleId] != NULL)
         {
             CVehicle *veh = sampVehicles[vehicleId];
-            if (!slot->m_nPedFlags.bInVehicle || slot->m_pMyVehicle != veh)
+            int useSeat = seat < 0 ? 0 : seat;  // 0 driver, 1..3 passenger seat
+            bool isDriver = useSeat == 0;
+            int passIdx = useSeat - 1;
+            if (!isDriver && (passIdx < 0 || passIdx >= (int)veh->m_nMaxPassengers))
+                passIdx = 0;
+            bool inPlace = slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle == veh &&
+                           (isDriver ? veh->pDriver == slot
+                                     : (passIdx >= 0 && passIdx < MAX_PASSENGERS && veh->pPassengers[passIdx] == slot));
+            if (!inPlace)
             {
-                if (slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL && slot->m_pMyVehicle != veh)
+                if (slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL)
                 {
                     if (slot->m_pMyVehicle->pDriver == slot)
                         slot->m_pMyVehicle->SetDriver(NULL);
                     slot->m_pMyVehicle->RemovePassenger(slot);
+                    CCarEnterExit::RemoveCarSitAnim(*slot);
                 }
                 SampStopRemotePedActions(slot);
-                veh->SetDriver(slot);
+                slot->GetPedIntelligence()->GetTaskManager().SetTask(NULL, TASK_PRIORITY_DEFAULT, false);
+                if (isDriver)
+                {
+                    veh->SetDriver(slot);
+                }
+                else
+                {
+                    if (passIdx < 0 || passIdx >= MAX_PASSENGERS || !veh->AddPassenger(slot, (uint8)passIdx))
+                        veh->AddPassenger(slot);
+                }
                 slot->m_pMyVehicle = veh;
                 slot->m_nPedFlags.bInVehicle = true;
-                slot->SetPedState(PED_DRIVING);
+                slot->SetPedState(isDriver ? PED_DRIVING : PED_PASSENGER);
                 slot->SetUsesCollision(false);
                 // Put the ped in the sitting pose. Without this the ped keeps
                 // the standing pose and its head pokes through the car roof.
-                CCarEnterExit::AddInCarAnim(*veh, slot, true);
+                CCarEnterExit::AddInCarAnim(*veh, slot, isDriver);
                 slot->m_nPedFlags.bRenderPedInCar = true;
-                slot->GetPedIntelligence()->AddTaskDefault(new CTaskSimpleCarDrive(veh, NULL, true), true);
+                if (isDriver)
+                    slot->GetPedIntelligence()->AddTaskDefault(new CTaskSimpleCarDrive(veh, NULL, true), true);
             }
-            // Let the car drive task place the ped on the seat and play the
-            // driver animation. Do not move the ped to the vehicle centre.
+            // Let the car task place the ped on the seat and play the cabin
+            // animation. Do not move the ped to the vehicle centre.
             slot->SetPedPositionInCar();
             sampPlayerHasRender[i] = true;
             continue;
@@ -1408,13 +1450,27 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         // make the ped fall and react but never kill it; death comes only from
         // the server. Use the server velocity for speed and direction; packet
         // arrival time jitters on a high latency link.
-        SampApplyRemotePedActions(slot, weapon, special, keys, i, aimPos, aimValid);
+        unsigned short prevKeys = sampPlayerPrevKeys[i];
+        SampApplyRemotePedActions(slot, weapon, special, keys, i, aimPos, aimValid, now);
         if (!actors)
         {
             CPlayerPed *localPed = FindPlayerPed();
             bool fireDown = (keys & 4) != 0;
-            bool fireEdge = fireDown && (sampPlayerPrevKeys[i] & 4) == 0;
+            bool fireEdge = fireDown && (prevKeys & 4) == 0;
+            bool jumpDown = (keys & 0x20) != 0;
+            bool jumpEdge = jumpDown && (prevKeys & 0x20) == 0;
             sampPlayerPrevKeys[i] = (unsigned short)keys;
+            if (jumpEdge && serverDead == 0 && slot->GetIsStanding() && now - sampPlayerLastJumpMs[i] >= 400 &&
+                now - sampPlayerLastJumpMs[i] > 0)
+            {
+                sampPlayerLastJumpMs[i] = now;
+                CTaskSimpleJump *jump = new CTaskSimpleJump(false);
+                jump->SetUsePlayerLaunchForce(true);
+                slot->GetPedIntelligence()->AddTaskDefault(jump, true);
+                char line[128];
+                snprintf(line, sizeof(line), "remote ped id=%d npc=%d jump task", i, isNpc);
+                SampLog(line);
+            }
             if ((fireDown || fireEdge) && weapon == 0 && localPed != NULL && localPed->IsAlive() && serverDead == 0 &&
                 slot->GetIsStanding() && now - sampPlayerLastMeleeMs[i] >= 550)
             {
@@ -1564,9 +1620,13 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
         float errX = pos[0] - pedPos.x;
         float errY = pos[1] - pedPos.y;
         float err = sqrtf(errX * errX + errY * errY);
-        bool standing = slot->GetIsStanding();
+        CTask *curDefault = slot->GetPedIntelligence()->GetTaskDefault();
+        bool jumping = curDefault != NULL && curDefault->GetTaskType() == CTaskTypes::TASK_SIMPLE_JUMP;
+        bool standing = slot->GetIsStanding() && !jumping;
         bool snapped = false;
-        if (sampPlayerTeleportPending[i] || fabsf(pedPos.z - groundZ) > 1.0f ||
+        float zErr = fabsf(pedPos.z - groundZ);
+        bool zSnap = standing ? zErr > 1.0f : zErr > 3.0f;
+        if (sampPlayerTeleportPending[i] || zSnap ||
             (standing && (err > 2.0f || (moveState == PEDMOVE_STILL && err > 0.35f))))
         {
             slot->SetPosition(CVector(pos[0], pos[1], groundZ));
@@ -1743,6 +1803,14 @@ extern "C" int PortSampGameOnDamageResponse(void *pVictim, void *pInflictor, flo
     CEntity *inflictor = (CEntity *)pInflictor;
     if (local == NULL || victim == NULL)
         return 0;
+    // A remote ped's local fire task plays the shot for us. Drop the damage it
+    // finds; bullet sync applies and reports the one real hit below.
+    if (!sampInManualBulletDamage && inflictor != NULL && inflictor->GetIsTypePed())
+    {
+        CPed *infPed = (CPed *)inflictor;
+        if (infPed != local && SampFindPlayerIdForPed(infPed) >= 0)
+            return 1;
+    }
     if (victim == local)
     {
         if (inflictor != NULL && inflictor->GetIsTypePed())
@@ -1787,6 +1855,7 @@ extern "C" int PortSampGameOnDamageResponse(void *pVictim, void *pInflictor, flo
 
 static void SampApplyBulletSyncs(CPlayerPed *localPed, const SampGameUpdate &u)
 {
+    unsigned long long now = SampMillis();
     SampBulletSyncInfo ev;
     while (PortSampPopBulletSync(&ev))
     {
@@ -1795,19 +1864,26 @@ static void SampApplyBulletSyncs(CPlayerPed *localPed, const SampGameUpdate &u)
             shooter = sampPlayers[ev.shooterId];
         if (shooter == NULL)
             continue;
+        if (ev.shooterId >= 0 && ev.shooterId < SAMP_MAX_PLAYERS)
+        {
+            sampPlayerShootUntilMs[ev.shooterId] = now + 1200;
+            sampPlayerShootPending[ev.shooterId] = true;
+            for (int k = 0; k < 3; ++k)
+                sampPlayerShotTarget[ev.shooterId][k] = ev.hitPos[k];
+        }
         CVector origin(ev.origin[0], ev.origin[1], ev.origin[2]);
         CVector hit(ev.hitPos[0], ev.hitPos[1], ev.hitPos[2]);
-        CVector diff = hit - origin;
-        CVector target = origin + diff * 2.0f;
-        CEventGunShot gunShot(shooter, origin, target, false);
-        GetEventGlobalGroup()->Add(gunShot, false);
         if (ev.hitType == 1 && localPed != NULL && ev.hitId == u.playerId)
         {
             eWeaponType w = (ev.weapon >= 22 && ev.weapon <= 46) ? (eWeaponType)ev.weapon : WEAPONTYPE_PISTOL;
             int wd = CWeaponInfo::GetWeaponInfo(w, WEAPONSKILL_STD)->GetWeaponDamage();
             if (localPed->IsAlive() && wd > 0)
             {
+                // The remote ped's fire task also calls the weapon code. The
+                // guard lets just this bullet sync apply its one manual hit.
+                sampInManualBulletDamage = true;
                 CWeapon::GenerateDamageEvent(localPed, shooter, w, wd, PED_SPHERE_CHEST, 0);
+                sampInManualBulletDamage = false;
                 char line[192];
                 snprintf(line, sizeof(line), "remote bullet hit local player: from=%d weapon=%d dmg=%d health=%.0f",
                          ev.shooterId, (int)w, wd, localPed->m_nHealth);
@@ -2118,8 +2194,8 @@ static void SampTickScreenLabels(void)
             memset(&o, 0, sizeof(o));
             o.active = 1;
             o.id = p.id;
-            o.screenX = screen.x;
-            o.screenY = screen.y;
+            o.screenX = screen.x / (float)RsGlobal.screenWidth;
+            o.screenY = screen.y / (float)RsGlobal.screenHeight;
             o.colour = p.colour | 0xFFu;
             o.health = p.health;
             o.armour = p.armour;
@@ -2154,8 +2230,8 @@ static void SampTickScreenLabels(void)
         memset(&o, 0, sizeof(o));
         o.active = 1;
         o.id = l.id;
-        o.screenX = screen.x;
-        o.screenY = screen.y;
+        o.screenX = screen.x / (float)RsGlobal.screenWidth;
+        o.screenY = screen.y / (float)RsGlobal.screenHeight;
         o.colour = l.colour;
         o.health = -1.0f;
         o.armour = 0.0f;
@@ -2183,7 +2259,7 @@ static void SampTickLocalFeatures(CPlayerPed *ped, const SampGameUpdate &u)
         const float c[3] = {camPos.x, camPos.y, camPos.z};
         PortSampSendAimSync((int)TheCamera.Cams[TheCamera.ActiveCam].Mode, f, c, 0.5f, 0, 128);
     }
-    if (now - lastLabels >= 60)
+    if (now - lastLabels >= 16)
     {
         lastLabels = now;
         SampTickMapIcons();
@@ -2478,20 +2554,58 @@ static void PortSampTick(void)
                 int keys = 0, leftRight = 0, upDown = 0;
                 if (localVehicle != NULL && serverVehicleId >= 0)
                 {
-                    CVector pos = localVehicle->GetPosition();
-                    CVector &vel = localVehicle->GetMoveSpeed();
-                    const float p[3] = {pos.x, pos.y, pos.z};
-                    const float v[3] = {vel.x, vel.y, vel.z};
-                    float heading = localVehicle->GetHeading();
-                    float half = heading * 0.5f;
-                    const float rot[4] = {cosf(half), 0.0f, 0.0f, -sinf(half)};
+                    bool passenger = localVehicle->pDriver != ped;
+                    int seat = 0;
+                    if (passenger)
+                    {
+                        for (int pi = 0; pi < MAX_PASSENGERS; ++pi)
+                        {
+                            if (localVehicle->pPassengers[pi] == ped)
+                            {
+                                seat = pi + 1;
+                                break;
+                            }
+                        }
+                        if (seat <= 0)
+                            seat = 1;
+                    }
+                    if (sampLocalVehicleNotifyId != serverVehicleId || sampLocalVehicleNotifySeat != seat)
+                    {
+                        PortSampSendEnterVehicleNotify(serverVehicleId, passenger ? 1 : 0);
+                        sampLocalVehicleNotifyId = serverVehicleId;
+                        sampLocalVehicleNotifySeat = seat;
+                    }
                     SampReadLocalSyncInput(1, &leftRight, &upDown, &keys);
-                    PortSampSendVehicleSync(serverVehicleId, p, rot, v, localVehicle->m_nHealth, health, armour, keys,
-                                            leftRight, upDown, weapon,
-                                            localVehicle->m_nVehicleFlags.bSirenOrAlarm ? 1 : 0, 0);
+                    if (passenger)
+                    {
+                        CVector pos = ped->GetPosition();
+                        const float p[3] = {pos.x, pos.y, pos.z};
+                        bool driveBy = (keys & 4) != 0 && weapon >= 22 && weapon <= 46;
+                        PortSampSendPassengerSync(serverVehicleId, seat, p, health, armour, keys, leftRight, upDown,
+                                                  weapon, driveBy ? 1 : 0);
+                    }
+                    else
+                    {
+                        CVector pos = localVehicle->GetPosition();
+                        CVector &vel = localVehicle->GetMoveSpeed();
+                        const float p[3] = {pos.x, pos.y, pos.z};
+                        const float v[3] = {vel.x, vel.y, vel.z};
+                        float heading = localVehicle->GetHeading();
+                        float half = heading * 0.5f;
+                        const float rot[4] = {cosf(half), 0.0f, 0.0f, -sinf(half)};
+                        PortSampSendVehicleSync(serverVehicleId, p, rot, v, localVehicle->m_nHealth, health, armour,
+                                                keys, leftRight, upDown, weapon,
+                                                localVehicle->m_nVehicleFlags.bSirenOrAlarm ? 1 : 0, 0);
+                    }
                 }
                 else
                 {
+                    if (localVehicle == NULL && sampLocalVehicleNotifyId >= 0)
+                    {
+                        PortSampSendExitVehicleNotify(sampLocalVehicleNotifyId);
+                        sampLocalVehicleNotifyId = -1;
+                        sampLocalVehicleNotifySeat = -1;
+                    }
                     CVector pos = ped->GetPosition();
                     CVector &vel = ped->GetMoveSpeed();
                     const float p[3] = {pos.x, pos.y, pos.z};
