@@ -432,5 +432,11 @@ Remote NPC death and fall must come only from the server, like the stock client.
   `AddPassenger(slot, seat-1)`, PED_PASSENGER, AddInCarAnim(false),
   SetPedPositionInCar. Enter/exit RPC 26/154 notifications sent on local
   vehicle/seat changes. RPC 26/154 handlers set remote seat.
-- Local `samp_test_client` build passed. Pending: Android CI, APK copy, test
-  server, device check.
+- Local `samp_test_client` build passed. First Android CI run `51872699277`
+  failed: `CTaskSimpleJump` header missing; added `Task/TaskJumpFall.h`. Run
+  `51873659254` passed (commit `0f883cd3b`).
+- [x] APK copied to `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-121.apk`.
+- [x] Test server run `51874037638` started at `lotion-ep.tun.ply.gg:58915`.
+- [ ] Device check: textdraw size at top, nametag/health bar stays on ped,
+  remote shooting anim/stance/sound, remote jump anim, passenger sync 211 on
+  both sides and remote passenger seated correctly.
