@@ -95,6 +95,7 @@ extern "C" void PortSampProcess(void);
 #include "Task/TaskBasic.h"
 #include "Task/TaskGoTo.h"
 #include "Task/TaskAttack.h"
+#include "Task/TaskJumpFall.h"
 #include "Task/TaskSecondary.h"
 #include "Task/TaskPlayer.h"
 #include "Control/carctrl.h"
