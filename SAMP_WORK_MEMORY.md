@@ -466,5 +466,10 @@ Remote NPC death and fall must come only from the server, like the stock client.
   pause.
 - Layout: SA-MP button/status hidden in game; chat overlay moved bottom-left
   above radar, 300 dp wide.
-- `samp_test_client` local build passed. Android CI/device verification pending.
+- Standard-client video `VID___1.mp4` reviewed: stock client as passenger in
+  Poarthy's red car; nametag over car; passenger door sticks open at ~35 s.
+- `samp_test_client` local build passed. Android CI run `51886279445` passed
+  (commit `1ef9c1997`). APK copied to
+  `/sdcard/GTA-SA-Port-poarthy-26.1.6-samp-123.apk`.
+- [x] Test server run `51886704601` started at `lotion-ep.tun.ply.gg:58915`.
 - [ ] Device check: all run-time fixes in this round.
