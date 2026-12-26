@@ -10,8 +10,12 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -25,9 +29,13 @@ import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
@@ -36,7 +44,13 @@ import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * SDL's activity with the on-screen gamepad on top. The launcher (GateActivity)
@@ -85,7 +99,21 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private int sampClassBarPhase = -1;
     private int sampClassBarCount = -1;
     private int sampClassBarSelected = -2;
-    private AlertDialog sampChatDialog;
+    private Button sampTopButton;
+    private LinearLayout sampChatBar;
+    private HorizontalScrollView sampChatSuggestScroll;
+    private LinearLayout sampChatSuggestRow;
+    private EditText sampChatInput;
+    private TextView sampChatCounter;
+    private boolean sampChatBarOpen;
+    private int sampImeBottomPx;
+    private int sampRootBaseHeight;
+    private int sampChatHistoryIndex = -1;
+    private String sampChatDraft = "";
+    private final List<String> sampSentMessages = new ArrayList<>();
+    private final Set<String> sampKnownCommands = new LinkedHashSet<>();
+    private static final Pattern SAMP_COMMAND_PATTERN = Pattern.compile("/([A-Za-z0-9_]{1,20})");
+    private static final int SAMP_CHAT_MAX = 128;
     private boolean sampAutoConnected;
     private SampOverlayView sampOverlay;
     private TextView sampGameTextOverlay;
@@ -174,12 +202,19 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 if (!badge.contentEquals(sampStatusBadge.getText()))
                     sampStatusBadge.setText(badge);
             }
+            // Keep the top-centre area free for server textdraws in game.
+            boolean inGame = phase >= 3;
+            if (sampTopButton != null)
+                sampTopButton.setVisibility(inGame ? View.GONE : View.VISIBLE);
+            if (sampStatusBadge != null)
+                sampStatusBadge.setVisibility(inGame ? View.GONE : View.VISIBLE);
             String line;
             boolean added = false;
             while ((line = nativeSampPopChat()) != null) {
                 if (sampHistory.length() > 6000)
                     sampHistory.delete(0, sampHistory.length() - 4000);
                 sampHistory.append(line).append('\n');
+                recordSampCommands(line);
                 added = true;
             }
             if (added && sampChatView != null)
@@ -298,6 +333,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             sampParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
             sampParams.topMargin = (int) (6 * density);
             sampButton.setOnClickListener(v -> showSampDialog());
+            sampTopButton = sampButton;
             mLayout.addView(sampButton, sampParams);
 
             Button chatButton = new Button(this);
@@ -314,7 +350,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             chatButtonParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
             chatButtonParams.rightMargin = (int) (8 * density);
             chatButtonParams.topMargin = (int) (6 * density);
-            chatButton.setOnClickListener(v -> showSampChatDialog());
+            chatButton.setOnClickListener(v -> showSampChatInput());
             mLayout.addView(chatButton, chatButtonParams);
 
             sampStatusBadge = new TextView(this);
@@ -337,10 +373,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                     (int) (6 * density), (int) (4 * density));
             sampChatOverlay.setBackgroundColor(0xCC101418);
             RelativeLayout.LayoutParams overlayParams = new RelativeLayout.LayoutParams(
-                    (int) (260 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    (int) (300 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
             overlayParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-            overlayParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-            overlayParams.bottomMargin = (int) (64 * density);
+            overlayParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+            overlayParams.leftMargin = (int) (8 * density);
+            overlayParams.bottomMargin = (int) (96 * density);
             mLayout.addView(sampChatOverlay, overlayParams);
 
             sampClassBar = new LinearLayout(this);
@@ -404,6 +441,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             scoresParams.topMargin = (int) (6 * density);
             scoresButton.setOnClickListener(v -> showSampScoreboard(true));
             mLayout.addView(scoresButton, scoresParams);
+
+            createSampChatBar();
         }
 
         // connect to the server chosen in the launcher
@@ -554,30 +593,289 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         sampClassBar.setVisibility(View.VISIBLE);
     }
 
-    private void showSampChatDialog() {
-        if (sampChatDialog != null && sampChatDialog.isShowing())
+    private void recordSampCommands(String raw) {
+        if (raw == null || raw.length() < 2)
+            return;
+        String body = raw;
+        if (raw.length() > 9 && raw.charAt(8) == CHAT_SEP)
+            body = raw.substring(9);
+        Matcher m = SAMP_COMMAND_PATTERN.matcher(body);
+        while (m.find() && sampKnownCommands.size() < 48)
+            sampKnownCommands.add("/" + m.group(1));
+    }
+
+    private TextView sampChatChip(String text, Runnable onClick) {
+        float density = getResources().getDisplayMetrics().density;
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextColor(0xFFF3B73A);
+        chip.setTextSize(12);
+        chip.setPadding((int) (9 * density), (int) (4 * density),
+                (int) (9 * density), (int) (4 * density));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x33101418);
+        bg.setCornerRadius(6 * density);
+        bg.setStroke((int) Math.max(1, density), 0x66F3B73A);
+        chip.setBackground(bg);
+        chip.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = (int) (5 * density);
+        chip.setLayoutParams(lp);
+        return chip;
+    }
+
+    private void createSampChatBar() {
+        if (mLayout == null || sampChatBar != null)
+            return;
+        final float density = getResources().getDisplayMetrics().density;
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(0xE61A2228);
+        barBg.setCornerRadius(10 * density);
+        barBg.setStroke((int) Math.max(1, 1.5f * density), 0xFFF3B73A);
+        sampChatBar = new LinearLayout(this);
+        sampChatBar.setOrientation(LinearLayout.VERTICAL);
+        sampChatBar.setBackground(barBg);
+        sampChatBar.setPadding((int) (6 * density), (int) (4 * density),
+                (int) (6 * density), (int) (4 * density));
+        sampChatBar.setVisibility(View.GONE);
+
+        sampChatSuggestRow = new LinearLayout(this);
+        sampChatSuggestRow.setOrientation(LinearLayout.HORIZONTAL);
+        sampChatSuggestRow.setGravity(Gravity.CENTER_VERTICAL);
+        sampChatSuggestRow.setPadding(0, 0, 0, (int) (3 * density));
+        sampChatSuggestScroll = new HorizontalScrollView(this);
+        sampChatSuggestScroll.setHorizontalScrollBarEnabled(false);
+        sampChatSuggestScroll.addView(sampChatSuggestRow);
+        sampChatSuggestScroll.setVisibility(View.GONE);
+        sampChatBar.addView(sampChatSuggestScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        row.addView(sampChatChip("\u2715", this::closeSampChatInput));
+        row.addView(sampChatChip("\u25C0", this::showOlderSampMessage));
+        row.addView(sampChatChip("\u25B6", this::showNewerSampMessage));
+
+        sampChatInput = new EditText(this);
+        sampChatInput.setHint("Message or /command");
+        sampChatInput.setHintTextColor(0x99FFFFFF);
+        sampChatInput.setTextColor(Color.WHITE);
+        sampChatInput.setTextSize(13);
+        sampChatInput.setSingleLine(true);
+        sampChatInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        sampChatInput.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        sampChatInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(SAMP_CHAT_MAX) });
+        sampChatInput.setBackgroundColor(Color.TRANSPARENT);
+        sampChatInput.setPadding((int) (6 * density), (int) (4 * density),
+                (int) (6 * density), (int) (4 * density));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inputParams.leftMargin = (int) (4 * density);
+        inputParams.rightMargin = (int) (4 * density);
+        row.addView(sampChatInput, inputParams);
+
+        sampChatCounter = new TextView(this);
+        sampChatCounter.setText("0/" + SAMP_CHAT_MAX);
+        sampChatCounter.setTextColor(0x99FFFFFF);
+        sampChatCounter.setTextSize(10);
+        row.addView(sampChatCounter);
+
+        TextView send = sampChatChip("Send", this::sendSampChatInput);
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sendParams.leftMargin = (int) (4 * density);
+        send.setLayoutParams(sendParams);
+        send.setTextColor(0xFF101418);
+        GradientDrawable sendBg = new GradientDrawable();
+        sendBg.setColor(0xFFF3B73A);
+        sendBg.setCornerRadius(6 * density);
+        send.setBackground(sendBg);
+        row.addView(send);
+
+        sampChatBar.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        lp.leftMargin = (int) (6 * density);
+        lp.rightMargin = (int) (6 * density);
+        lp.bottomMargin = (int) (6 * density);
+        mLayout.addView(sampChatBar, lp);
+
+        sampChatInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                updateSampChatSuggestions(s != null ? s.toString() : "");
+            }
+        });
+        sampChatInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE
+                    || actionId == EditorInfo.IME_ACTION_GO
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                sendSampChatInput();
+                return true;
+            }
+            return false;
+        });
+        sampChatInput.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == KeyEvent.ACTION_UP)
+                    closeSampChatInput();
+                return true;
+            }
+            return false;
+        });
+
+        mLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+            int ime;
+            if (Build.VERSION.SDK_INT >= 30)
+                ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            else
+                ime = insets.getSystemWindowInsetBottom();
+            final int imeInset = Math.max(0, ime);
+            v.post(() -> {
+                sampImeBottomPx = imeInset;
+                updateSampChatBarMargin();
+            });
+            return v.onApplyWindowInsets(insets);
+        });
+    }
+
+    private void updateSampChatBarMargin() {
+        if (sampChatBar == null)
             return;
         float density = getResources().getDisplayMetrics().density;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding((int) (12 * density), (int) (8 * density),
-                (int) (12 * density), (int) (8 * density));
-        final EditText input = new EditText(this);
-        input.setHint("Message or /command");
-        input.setSingleLine(true);
-        box.addView(input);
-        sampChatDialog = new AlertDialog.Builder(this)
-                .setTitle("SA-MP chat")
-                .setView(box)
-                .setPositiveButton("Send", (dialog, which) -> {
-                    String text = input.getText().toString();
-                    if (!text.isEmpty())
-                        nativeSampSendChat(text);
-                })
-                .setNegativeButton("Close", null)
-                .create();
-        sampChatDialog.setOnDismissListener(dialog -> sampChatDialog = null);
-        sampChatDialog.show();
+        ViewGroup.LayoutParams raw = sampChatBar.getLayoutParams();
+        if (raw instanceof RelativeLayout.LayoutParams) {
+            RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) raw;
+            // adjustResize may already shrink the root view to above the
+            // keyboard; only add the part of the IME inset the resize did not
+            // account for.
+            int shrink = Math.max(0, sampRootBaseHeight - mLayout.getHeight());
+            int extra = Math.max(0, sampImeBottomPx - shrink);
+            lp.bottomMargin = (int) (6 * density) + extra;
+            sampChatBar.setLayoutParams(lp);
+        }
+    }
+
+    private void updateSampChatSuggestions(String text) {
+        if (sampChatInput == null || sampChatCounter == null)
+            return;
+        sampChatCounter.setText(text.length() + "/" + SAMP_CHAT_MAX);
+        if (sampChatSuggestRow == null || sampChatSuggestScroll == null)
+            return;
+        sampChatSuggestRow.removeAllViews();
+        String query = text.trim().toLowerCase(Locale.ROOT);
+        if (query.startsWith("/") && !query.contains(" ")) {
+            for (String cmd : sampKnownCommands) {
+                if (sampChatSuggestRow.getChildCount() >= 8)
+                    break;
+                if (cmd.toLowerCase(Locale.ROOT).startsWith(query)) {
+                    final String pick = cmd;
+                    sampChatSuggestRow.addView(sampChatChip(pick, () -> {
+                        sampChatInput.setText(pick + " ");
+                        sampChatInput.setSelection(sampChatInput.getText().length());
+                    }));
+                }
+            }
+        }
+        sampChatSuggestScroll.setVisibility(sampChatSuggestRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void showOlderSampMessage() {
+        if (sampChatInput == null || sampSentMessages.isEmpty())
+            return;
+        if (sampChatHistoryIndex == -1) {
+            sampChatDraft = sampChatInput.getText().toString();
+            sampChatHistoryIndex = sampSentMessages.size() - 1;
+        } else if (sampChatHistoryIndex > 0) {
+            sampChatHistoryIndex--;
+        }
+        sampChatInput.setText(sampSentMessages.get(sampChatHistoryIndex));
+        sampChatInput.setSelection(sampChatInput.getText().length());
+        sampChatInput.requestFocus();
+    }
+
+    private void showNewerSampMessage() {
+        if (sampChatInput == null || sampChatHistoryIndex == -1)
+            return;
+        sampChatHistoryIndex++;
+        if (sampChatHistoryIndex >= sampSentMessages.size()) {
+            sampChatHistoryIndex = -1;
+            sampChatInput.setText(sampChatDraft);
+        } else {
+            sampChatInput.setText(sampSentMessages.get(sampChatHistoryIndex));
+        }
+        sampChatInput.setSelection(sampChatInput.getText().length());
+        sampChatInput.requestFocus();
+    }
+
+    private void showSampChatInput() {
+        if (mLayout == null)
+            return;
+        if (sampChatBar == null)
+            createSampChatBar();
+        if (sampChatBar == null)
+            return;
+        sampChatBarOpen = true;
+        sampChatHistoryIndex = -1;
+        sampRootBaseHeight = mLayout.getHeight();
+        if (controls != null)
+            controls.setVisibility(View.INVISIBLE);
+        sampChatBar.setVisibility(View.VISIBLE);
+        sampChatBar.bringToFront();
+        updateSampChatBarMargin();
+        sampChatInput.setText("");
+        updateSampChatSuggestions("");
+        sampChatInput.requestFocus();
+        final InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null)
+            sampChatInput.post(() -> imm.showSoftInput(sampChatInput, InputMethodManager.SHOW_IMPLICIT));
+    }
+
+    private void closeSampChatInput() {
+        if (sampChatBar == null)
+            return;
+        sampChatBarOpen = false;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && sampChatInput != null)
+            imm.hideSoftInputFromWindow(sampChatInput.getWindowToken(), 0);
+        if (sampChatInput != null)
+            sampChatInput.clearFocus();
+        sampChatBar.setVisibility(View.GONE);
+        if (sampChatSuggestScroll != null)
+            sampChatSuggestScroll.setVisibility(View.GONE);
+        if (controls != null)
+            controls.setVisibility(View.VISIBLE);
+    }
+
+    private void sendSampChatInput() {
+        if (sampChatInput == null)
+            return;
+        String text = sampChatInput.getText().toString().trim();
+        if (!text.isEmpty()) {
+            nativeSampSendChat(text);
+            if (sampSentMessages.isEmpty() || !sampSentMessages.get(sampSentMessages.size() - 1).equals(text)) {
+                sampSentMessages.add(text);
+                if (sampSentMessages.size() > 30)
+                    sampSentMessages.remove(0);
+            }
+        }
+        sampChatHistoryIndex = -1;
+        closeSampChatInput();
     }
 
     private void showSampDialog() {
@@ -1423,6 +1721,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
      */
     @Override
     public void onBackPressed() {
+        if (sampChatBarOpen) {
+            closeSampChatInput();
+            return;
+        }
         SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
         SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
     }

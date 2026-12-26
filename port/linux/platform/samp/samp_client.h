@@ -654,6 +654,12 @@ private:
     SampSpawnInfo spawnInfo_;
     bool spawnRequested_;
     bool spawned_;
+    char connectHost_[64];
+    unsigned short connectPort_;
+    char connectNick_[32];
+    char connectPassword_[64];
+    unsigned long long retryAtMs_;
+    int retryCount_;
     bool spectating_;
     int localSkin_;
     float localPos_[3];

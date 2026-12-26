@@ -145,6 +145,12 @@ public class SampOverlayView extends View {
             }
         }
 
+        // Textdraws scale their paint horizontally; reset both paints so the
+        // label shadow matches the fill (was drawn at the last textdraw scale).
+        textPaint.setTextScaleX(1f);
+        textPaint.setLetterSpacing(0f);
+        shadowPaint.setTextScaleX(1f);
+        shadowPaint.setLetterSpacing(0f);
         float labelSize = Math.max(11f * density, 13f * density);
         textPaint.setTextSize(labelSize);
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);

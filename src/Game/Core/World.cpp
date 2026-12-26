@@ -63,6 +63,7 @@
 #include "../Weapons/ProjectileInfo.h"
 #include "../Weapons/Weapon.h"
 #include "../Control/replay.h"
+extern "C" void PortSampPostPreRender(void);
 
 CPlayerInfo CWorld::Players[2];
 uint8 CWorld::PlayerInFocus;
@@ -2034,6 +2035,7 @@ void CWorld::ProcessPedsAfterPreRender()
             pPed->GetPedIntelligence()->ProcessAfterPreRender();
         }
     }
+    PortSampPostPreRender();
 }
 
 // For when the scan code wraps (AdvanceCurrentScanCode), so that an old stamp can't pass for the new code

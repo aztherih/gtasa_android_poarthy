@@ -1348,8 +1348,13 @@ void CStats::ProcessReactionStatsOnDecrement(UInt8 index)
 // PC doesn't show one while the pad's just out of the front end, the widescreen borders are on (TheCamera's
 // m_WideScreenOn, b6f065), another help message is up or one was shown since the last call (m_byteB794D4), and clears
 // m_byteB794D4 when it doesn't
+extern "C" int PortSampOnlyMode(void);
+
 void CStats::DisplayScriptStatUpdateMessage(bool8 IncOrDec, UInt32 StatIndex, float fValue)
 {
+    // SA-MP does not show single-player stat messages (Respect, Fat, ...).
+    if (PortSampOnlyMode())
+        return;
     if (CPad::GetPad(0)->JustOutOfFrontEnd || !bShowUpdateStats || TheCamera.m_WideScreenOn || CHud::HelpMessageShown() ||
         m_byteB794D4 || CMenuSystem::NumMenusInUse())
     {

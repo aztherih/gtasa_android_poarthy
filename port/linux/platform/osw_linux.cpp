@@ -199,6 +199,9 @@ static volatile int sampCrashPlayerId = -1;
 static volatile float sampCrashPos[3] = {0.0f, 0.0f, 0.0f};
 static volatile float sampCrashHealth = 0.0f;
 static bool sampPedActive = false;
+static bool sampSpawnHoldActive = false;
+static CVector sampSpawnHoldPos;
+static unsigned long long sampSpawnHoldUntilMs = 0;
 
 extern "C" int PortSampOnlyMode(void)
 {
@@ -559,25 +562,6 @@ static int SampFindVehicleServerId(CVehicle *vehicle)
     return -1;
 }
 
-static void SampPlaceVehicleOnRoad(CVehicle *vehicle)
-{
-    switch (vehicle->GetBaseVehicleType())
-    {
-    case VEHICLE_TYPE_CAR:
-    case VEHICLE_TYPE_MONSTERTRUCK:
-    case VEHICLE_TYPE_QUADBIKE:
-    case VEHICLE_TYPE_TRAILER:
-        ((CAutomobile *)vehicle)->PlaceOnRoadProperly();
-        break;
-    case VEHICLE_TYPE_BIKE:
-    case VEHICLE_TYPE_BMX:
-        ((CBike *)vehicle)->PlaceOnRoadProperly();
-        break;
-    default:
-        break;
-    }
-}
-
 static void SampSnapRemoteVehicle(CVehicle *vehicle, float x, float y, float z, float angle)
 {
     vehicle->SetMoveSpeed(0.0f, 0.0f, 0.0f);
@@ -585,7 +569,6 @@ static void SampSnapRemoteVehicle(CVehicle *vehicle, float x, float y, float z, 
     vehicle->SetSteerAngle(0.0f);
     vehicle->SetHeading(angle * 0.017453292519943295f);
     vehicle->SetPosition(CVector(x, y, z));
-    SampPlaceVehicleOnRoad(vehicle);
 }
 
 static bool SampLoadPedModel(int skin)
@@ -701,6 +684,18 @@ static void SampReadLocalSyncInput(int inVehicle, int *leftRight, int *upDown, i
     *keys = (int)k;
 }
 
+
+// CVehicle::SetDriver(NULL) calls REGREF(NULL), which faults in RegisterReference.
+// Detach the old driver reference directly instead.
+static void SampClearVehicleDriver(CVehicle *vehicle)
+{
+    if (vehicle == NULL || vehicle->pDriver == NULL)
+        return;
+    CPed *oldDriver = vehicle->pDriver;
+    oldDriver->CleanUpOldReference((CEntity **)&vehicle->pDriver);
+    vehicle->pDriver = NULL;
+}
+
 static void SampTickRemoteVehicles(unsigned long long now)
 {
     const float degToRad = 0.017453292519943295f;
@@ -731,7 +726,7 @@ static void SampTickRemoteVehicles(unsigned long long now)
                     if (driver != NULL && driver->m_pMyVehicle == vehicle)
                     {
                         if (vehicle->pDriver == driver)
-                            vehicle->SetDriver(NULL);
+                            SampClearVehicleDriver(vehicle);
                         vehicle->RemovePassenger(driver);
                         CCarEnterExit::RemoveCarSitAnim(*driver);
                         driver->m_pMyVehicle = NULL;
@@ -783,8 +778,10 @@ static void SampTickRemoteVehicles(unsigned long long now)
             // car on the road. Remember the difference between local ground
             // contact Z and the server Z, then keep that offset under the car.
             vehicle->SetHeading(info.angle * degToRad);
-            SampPlaceVehicleOnRoad(vehicle);
-            sampVehicleZOffset[i] = vehicle->GetPosition().z - info.pos[2];
+            // Use the server position directly. Placing the car on the road at
+            // creation and keeping that offset made it sit below the terrain
+            // (body in the ground, wheels inside the arches) on other ground.
+            sampVehicleZOffset[i] = 0.0f;
             // Remote vehicles use normal GTA physics. Do not freeze the car:
             // frozen physics removes wheels, suspension and gravity, so the car
             // can only slide. Drive it with the same gas, brake and steering
@@ -1196,7 +1193,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 {
                     CVehicle *oldVehicle = slot->m_pMyVehicle;
                     if (oldVehicle->pDriver == slot)
-                        oldVehicle->SetDriver(NULL);
+                        SampClearVehicleDriver(oldVehicle);
                     oldVehicle->RemovePassenger(slot);
                     if (!actors)
                         CCarEnterExit::RemoveCarSitAnim(*slot);
@@ -1217,7 +1214,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             {
                 CVehicle *oldVehicle = slot->m_pMyVehicle;
                 if (oldVehicle->pDriver == slot)
-                    oldVehicle->SetDriver(NULL);
+                    SampClearVehicleDriver(oldVehicle);
                 oldVehicle->RemovePassenger(slot);
                 CCarEnterExit::RemoveCarSitAnim(*slot);
                 slot->m_pMyVehicle = NULL;
@@ -1326,7 +1323,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
                 if (slot->m_nPedFlags.bInVehicle && slot->m_pMyVehicle != NULL)
                 {
                     if (slot->m_pMyVehicle->pDriver == slot)
-                        slot->m_pMyVehicle->SetDriver(NULL);
+                        SampClearVehicleDriver(slot->m_pMyVehicle);
                     slot->m_pMyVehicle->RemovePassenger(slot);
                     CCarEnterExit::RemoveCarSitAnim(*slot);
                 }
@@ -1364,7 +1361,7 @@ static void SampTickRemotePeds(bool actors, unsigned long long now)
             if (slot->m_pMyVehicle != NULL)
             {
                 if (slot->m_pMyVehicle->pDriver == slot)
-                    slot->m_pMyVehicle->SetDriver(NULL);
+                    SampClearVehicleDriver(slot->m_pMyVehicle);
                 slot->m_pMyVehicle->RemovePassenger(slot);
                 slot->m_pMyVehicle = NULL;
             }
@@ -2362,6 +2359,26 @@ static void SampTickLocalFeatures(CPlayerPed *ped, const SampGameUpdate &u)
 }
 
 // Apply the SA-MP state to the game and send the local on-foot sync.
+// Called from CWorld::ProcessPedsAfterPreRender, after the game has moved the
+// vehicles for this frame. Remote passengers have no drive task, so they must be
+// put on their seat again here; otherwise they stay at the vehicle matrix from
+// before the physics step and lag behind the car.
+extern "C" void PortSampPostPreRender(void)
+{
+    if (!PortSampOnlyMode())
+        return;
+    for (int i = 0; i < SAMP_MAX_PLAYERS; ++i)
+    {
+        CPed *ped = sampPlayers[i];
+        if (ped == NULL || !ped->m_nPedFlags.bInVehicle || ped->m_pMyVehicle == NULL)
+            continue;
+        if (ped->m_pMyVehicle->pDriver == ped)
+            continue;
+        if (ped->GetPedState() == PED_PASSENGER)
+            ped->SetPedPositionInCar();
+    }
+}
+
 static void PortSampTick(void)
 {
     static unsigned int lastTeleport = 0;
@@ -2477,7 +2494,23 @@ static void PortSampTick(void)
                              u.pos[1], u.pos[2], u.angle);
                     SampLog(line);
                 }
+                // Hold the ped at the spawn point until the ground collision
+                // around it has streamed in; otherwise the player falls through
+                // the unloaded world for a moment.
+                sampSpawnHoldActive = true;
+                sampSpawnHoldPos = dest;
+                sampSpawnHoldUntilMs = SampMillis() + 1200;
                 lastTeleport = u.teleportSerial;
+            }
+            if (sampSpawnHoldActive)
+            {
+                if (SampMillis() >= sampSpawnHoldUntilMs)
+                    sampSpawnHoldActive = false;
+                else
+                {
+                    ped->SetPosition(sampSpawnHoldPos);
+                    ped->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+                }
             }
             if (u.skinSerial != lastSkin)
             {

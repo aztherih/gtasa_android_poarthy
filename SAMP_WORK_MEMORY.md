@@ -440,3 +440,31 @@ Remote NPC death and fall must come only from the server, like the stock client.
 - [ ] Device check: textdraw size at top, nametag/health bar stays on ped,
   remote shooting anim/stance/sound, remote jump anim, passenger sync 211 on
   both sides and remote passenger seated correctly.
+
+## Round 2026-12-26 (BUGS.md clips + standard-client video)
+- Crash 01/03: `CVehicle::SetDriver(NULL)` -> `RegisterReference(NULL)` SIGSEGV;
+  all 5 calls in `osw_linux.cpp` now use `SampClearVehicleDriver` (clean up
+  reference, then clear `pDriver`).
+- Crash 02: `Camera.cpp` `GetTaskActive()` NULL check before
+  `TASK_COMPLEX_ENTER_CAR_AS_DRIVER` branch.
+- Double text (09): reset `textPaint`/`shadowPaint` textScaleX and letterSpacing
+  before labels in `SampOverlayView`.
+- Remote car sinking/wheels (06/07): removed creation Z offset and
+  `PlaceOnRoadProperly` snaps; remote car uses server position directly.
+- Remote passenger lag (12): `PortSampPostPreRender` called from
+  `CWorld::ProcessPedsAfterPreRender` repositions remote `PED_PASSENGER` peds
+  after physics.
+- Spawn: hold local ped at spawn pos for 1.2 s until collision streams (void
+  fall); `RequestSpawn` ignores repeat calls while requested/spawned; single
+  player stat messages (Respect etc.) suppressed in SA-MP mode.
+- Reconnect (04): reason 2 prints "name already in use. Retrying in 5 seconds"
+  and auto reconnects every 5 s up to 15 attempts; rejection reasons mapped.
+- Chat (08): replaced AlertDialog with in-window dark rounded bar (orange
+  accent) above keyboard: close/prev/next/Send, "/" command suggestions from
+  server chat, 128-char counter, hides touch controls, input limited to 128,
+  IME no-extract/no-fullscreen + SEND action, Back closes chat instead of ESC
+  pause.
+- Layout: SA-MP button/status hidden in game; chat overlay moved bottom-left
+  above radar, 300 dp wide.
+- `samp_test_client` local build passed. Android CI/device verification pending.
+- [ ] Device check: all run-time fixes in this round.

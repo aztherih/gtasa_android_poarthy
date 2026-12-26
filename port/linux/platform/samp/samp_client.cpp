@@ -340,6 +340,12 @@ bool SampClient::Connect(const char* host, unsigned short port, const char* nick
     }
 
     snprintf(nickname_, sizeof(nickname_), "%s", nickname);
+    snprintf(connectHost_, sizeof(connectHost_), "%s", host);
+    connectPort_ = port;
+    snprintf(connectNick_, sizeof(connectNick_), "%s", nickname);
+    snprintf(connectPassword_, sizeof(connectPassword_), "%s", password != NULL ? password : "");
+    retryAtMs_ = 0;
+    retryCount_ = 0;
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
 
     rak_ = RakNetworkFactory::GetRakClientInterface();
@@ -471,6 +477,7 @@ void SampClient::Disconnect()
     }
     state_ = SAMP_STATE_DISCONNECTED;
     lastLoggedState_ = SAMP_STATE_DISCONNECTED;
+    retryAtMs_ = 0;
 }
 
 void SampClient::Fail(const char* reason)
@@ -489,6 +496,30 @@ void SampClient::Process()
 {
     if (rak_ == NULL)
         return;
+    if (state_ == SAMP_STATE_REJECTED && retryAtMs_ != 0 && Now() >= retryAtMs_)
+    {
+        char host[64];
+        char nick[32];
+        char password[64];
+        snprintf(host, sizeof(host), "%s", connectHost_);
+        snprintf(nick, sizeof(nick), "%s", connectNick_);
+        snprintf(password, sizeof(password), "%s", connectPassword_);
+        unsigned short port = connectPort_;
+        int retry = retryCount_;
+        retryAtMs_ = 0;
+        Log("auto reconnect attempt %d to %s:%u", retry + 1, host, (unsigned)port);
+        Disconnect();
+        if (Connect(host, port, nick, password[0] != 0 ? password : NULL))
+        {
+            retryCount_ = retry + 1;
+            if (retryCount_ >= 15)
+            {
+                retryAtMs_ = 0;
+                Log("auto reconnect stopped after %d attempts", retryCount_);
+            }
+        }
+        return;
+    }
 
     Packet* packet;
     while ((packet = rak_->Receive()) != NULL)
@@ -708,6 +739,12 @@ bool SampClient::RequestSpawn()
 {
     if (rak_ == NULL || state_ < SAMP_STATE_INITIALIZED)
         return false;
+    if (spawnRequested_ || spawned_)
+    {
+        Log("RequestSpawn ignored: spawn already requested=%d spawned=%d", spawnRequested_ ? 1 : 0,
+            spawned_ ? 1 : 0);
+        return true;
+    }
     spawnRequested_ = true;
     BitStream bs;
     bool sent = rak_->RPC((RPCID)SAMP_RPC_RequestSpawn, &bs, HIGH_PRIORITY, RELIABLE, 0, false,
@@ -994,10 +1031,26 @@ void SampClient::HandleConnectionRejected(RPCParameters* params)
     BitStream bs(params->input, (params->numberOfBitsOfData + 7) / 8, false);
     uint8_t reason = 0;
     bs.Read(reason);
-    char message[64];
-    snprintf(message, sizeof(message), "connection rejected (reason %u)", (unsigned)reason);
-    Log("RPC_ConnectionRejected (130): reason=%u", (unsigned)reason);
+    char message[96];
+    const char* why = "unknown";
+    switch (reason)
+    {
+    case 0: why = "server is full"; break;
+    case 1: why = "wrong server password"; break;
+    case 2: why = "name already in use"; break;
+    case 3: why = "banned from the server"; break;
+    default: break;
+    }
+    snprintf(message, sizeof(message), "connection rejected (reason %u: %s)", (unsigned)reason, why);
+    Log("RPC_ConnectionRejected (130): reason=%u (%s)", (unsigned)reason, why);
     Fail(message);
+    if (reason == 2 && connectHost_[0] != 0)
+    {
+        retryAtMs_ = Now() + 5000;
+        char line[160];
+        snprintf(line, sizeof(line), "* %s. Retrying in 5 seconds... (attempt %d)", why, retryCount_ + 1);
+        PushChat(-1, line);
+    }
 }
 
 // ---- Class selection, spawn and RPC handlers ----
